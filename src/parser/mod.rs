@@ -91,10 +91,15 @@ fn program<'a, I: Input<'a, Token = TokenKind, Span = SimpleSpan>>(
 static INT_TYPES: LazyLock<HashMap<&'static str, IntType>> = LazyLock::new(|| {
     HashMap::from([
         ("U64", IntType::unsigned(8)),
+        ("U32", IntType::unsigned(4)),
+        ("U16", IntType::unsigned(2)),
+        ("U8", IntType::unsigned(1)),
         ("I64", IntType::signed(8)),
         ("I32", IntType::signed(4)),
         ("I16", IntType::signed(2)),
         ("I8", IntType::signed(1)),
+        ("Usize", IntType::usize()),
+        ("Isize", IntType::isize()),
     ])
 });
 

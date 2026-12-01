@@ -469,6 +469,28 @@ mod tests {
     }
 
     #[test]
+    fn int_type_names() {
+        assert_eq!(
+            compile_and_run(
+                "int_type_names",
+                r#"
+                use std::mem::size_of;
+                func main(): U64 = {
+                    let a: U8 = 3;
+                    let b: U16 = 4;
+                    let c: U32 = 5;
+                    let d: Usize = 6;
+                    let e: Isize = 7;
+                    size_of(a) + size_of(b) + size_of(c) + size_of(d) + size_of(e)
+                }
+                "#,
+                Config::default()
+            ),
+            23
+        )
+    }
+
+    #[test]
     fn push_vector() {
         assert_eq!(
             compile_and_run(
