@@ -314,6 +314,44 @@ mod tests {
     }
 
     #[test]
+    fn short_circuit_logic() {
+        assert_eq!(
+            compile_and_run(
+                "short_circuit",
+                r#"
+                func main(): I32 = {
+                    let and_hit = 0;
+                    let or_hit = 0;
+                    let a = False && { set and_hit = 1; True };
+                    let b = True || { set or_hit = 1; True };
+                    let c = True && { set and_hit = and_hit + 10; True };
+                    let d = False || { set or_hit = or_hit + 10; True };
+                    if a {
+                        1000
+                    } else {
+                        if !b {
+                            2000
+                        } else {
+                            if !c {
+                                3000
+                            } else {
+                                if !d {
+                                    4000
+                                } else {
+                                    and_hit + or_hit
+                                }
+                            }
+                        }
+                    }
+                }
+            "#,
+                Config::default()
+            ),
+            20
+        )
+    }
+
+    #[test]
     fn unary_minus() {
         assert_eq!(
             compile_and_run(

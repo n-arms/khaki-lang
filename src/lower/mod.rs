@@ -154,6 +154,69 @@ fn lower_expr(expr: &ast::Expr, fb: &mut FuncBuilder, env: &mut Env, global: &Gl
 
                 return result_slot;
             }
+            if let ast::Op::Logic(logic) = op
+                && matches!(logic, ast::Logic::And | ast::Logic::Or)
+            {
+                let lhs_val = lower_expr(&args[0], fb, env, global);
+                let rhs_branch = fb.create_block();
+                let short_branch = fb.create_block();
+                let finally_branch = fb.create_block();
+                let result_slot = fb.instr(
+                    result.clone(),
+                    result_witness,
+                    ir::Value::Undefined,
+                    vec![],
+                    *span,
+                );
+                let result_ptr = fb.instr(
+                    Type::ptr(result, *span),
+                    pointer_witness(),
+                    ir::Value::Ref,
+                    vec![result_slot.clone()],
+                    *span,
+                );
+                // && needs RHS only when LHS is true; || only when LHS is false.
+                let (then_branch, else_branch) = match logic {
+                    ast::Logic::And => (rhs_branch, short_branch),
+                    ast::Logic::Or => (short_branch, rhs_branch),
+                    ast::Logic::Not => unreachable!(),
+                };
+                fb.end_block(ir::End::JumpIf {
+                    slot: lhs_val,
+                    then_branch,
+                    else_branch,
+                    span: *span,
+                });
+                fb.start_block(rhs_branch);
+                let rhs_val = lower_expr(&args[1], fb, env, global);
+                let _ = fb.instr(
+                    Type::unit(*span),
+                    unit_witness(),
+                    ir::Value::Store,
+                    vec![result_ptr.clone(), rhs_val],
+                    *span,
+                );
+                fb.end_block(ir::End::Jump(finally_branch, *span));
+                fb.start_block(short_branch);
+                let short_val = fb.instr(
+                    Type::bool(*span),
+                    bool_witness(),
+                    ir::Value::Literal(ast::Literal::Bool(matches!(logic, ast::Logic::Or), *span)),
+                    vec![],
+                    *span,
+                );
+                let _ = fb.instr(
+                    Type::unit(*span),
+                    unit_witness(),
+                    ir::Value::Store,
+                    vec![result_ptr, short_val],
+                    *span,
+                );
+                fb.end_block(ir::End::Jump(finally_branch, *span));
+                fb.start_block(finally_branch);
+
+                return result_slot;
+            }
             if op == &ast::Op::While {
                 let cond_branch = fb.create_block();
                 let body_branch = fb.create_block();
@@ -277,13 +340,14 @@ fn lower_expr(expr: &ast::Expr, fb: &mut FuncBuilder, env: &mut Env, global: &Gl
                     arg_vals,
                     *span,
                 ),
-                ast::Op::Logic(logic) => fb.instr(
+                ast::Op::Logic(ast::Logic::Not) => fb.instr(
                     result,
                     result_witness,
-                    ir::Value::Op(ir::Op::Logic(*logic)),
+                    ir::Value::Op(ir::Op::Logic(ast::Logic::Not)),
                     arg_vals,
                     *span,
                 ),
+                ast::Op::Logic(_) => unreachable!("&& and || lower to branches"),
                 ast::Op::Open(meta) => {
                     let (name, id) = meta.clone().unwrap();
                     let generic = generic_name(&name, id);
