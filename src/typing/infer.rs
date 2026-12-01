@@ -25,7 +25,7 @@ pub fn check_expr(
             check_expr(expr, &inner_type, global, local, scope)?;
             let meta = Some(AnyMeta {
                 result: typ.clone(),
-                existential: existential_unif.clone(),
+                existential: existential_unif,
             });
             *expr = Expr::Any(Box::new(expr.clone()), meta, span);
         }
@@ -168,11 +168,12 @@ pub fn infer_expr(
                         Type::int(IntType::usize(), *span),
                         *span,
                     )?;
-                    if let TypeKind::Named(path, name) = &arg_type.kind {
-                        if path.path.is_empty() && name == "Slice" {
-                            *typ = Some(arg_type.children[0].clone());
-                            return Ok(());
-                        }
+                    if let TypeKind::Named(path, name) = &arg_type.kind
+                        && path.path.is_empty()
+                        && name == "Slice"
+                    {
+                        *typ = Some(arg_type.children[0].clone());
+                        return Ok(());
                     }
                     local.unify(arg_type, Type::slice(result.clone(), *span), *span)?;
                     result

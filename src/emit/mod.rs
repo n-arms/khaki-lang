@@ -250,7 +250,7 @@ fn emit_end(
             text.pushln(format!(
                 "call void @llvm.memcpy.p0.p0.i64(ptr %result, ptr {name}, i64 {size}, i1 false)"
             ));
-            text.pushln(format!("ret void"));
+            text.pushln("ret void");
             vec![]
         }
         End::Switch {
@@ -376,7 +376,7 @@ fn pack_fields<'a>(
         .collect();
     let mut offset = "0".to_string();
     for (arg, (size, align)) in args.iter().zip(&fields) {
-        let (start, next) = next_field(&offset, &size, &align, text, vals);
+        let (start, next) = next_field(&offset, size, align, text, vals);
         let field_ptr = vals.fresh();
         text.pushln(format!(
             "{field_ptr} = getelementptr i8, ptr {container}, i64 {start}"
@@ -611,7 +611,7 @@ fn emit_instr(instr: &Instr, text: &mut Text, vals: &mut LlvmVals, declared: &mu
                 .args
                 .iter()
                 .skip(1)
-                .map(|arg| format!("ptr {}", slot_name(&arg)))
+                .map(|arg| format!("ptr {}", slot_name(arg)))
                 .chain(iter::once(format!("ptr {}", slot_name(&instr.result))));
             text.pushln(format!("call void {fp}({})", str_list(args)));
         }

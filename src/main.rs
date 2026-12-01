@@ -20,6 +20,7 @@ mod ord_map;
 mod parser;
 mod typing;
 
+#[derive(Default)]
 struct Config {
     /// Parse the input and display the parsed IR
     parse: bool,
@@ -29,17 +30,6 @@ struct Config {
     lower: bool,
     /// Emit the input as LLVM IR
     emit: bool,
-}
-
-impl Default for Config {
-    fn default() -> Self {
-        Self {
-            parse: false,
-            type_check: false,
-            lower: false,
-            emit: false,
-        }
-    }
 }
 
 fn compile_and_run(name: &str, source: &str, config: Config) -> Option<i32> {
@@ -60,8 +50,9 @@ fn compile_and_run(name: &str, source: &str, config: Config) -> Option<i32> {
                         error_text += "EOF"
                     }
                     error_text += " expected ";
-                    let expected: Vec<_> = e.expected().map(|e| e.to_string()).collect();
-                    if expected.len() == 0 {
+                    let expected: Vec<_> =
+                        e.expected().map(std::string::ToString::to_string).collect();
+                    if expected.is_empty() {
                         error_text += " nothing.";
                     } else if expected.len() == 1 {
                         error_text += &expected[0];
@@ -156,7 +147,7 @@ fn compile_and_run(name: &str, source: &str, config: Config) -> Option<i32> {
     let module_path = Path::new(vec![], span);
     derive_constructors(module_path.clone(), &mut module);
     let mut module_map = HashMap::from([(vec![], module)]);
-    derive_cor_structs(module_path.clone(), &mut module_map);
+    derive_cor_structs(module_path, &mut module_map);
     let type_result = type_program(&mut module_map);
     let global = match type_result {
         Ok(type_result) => type_result,
@@ -176,7 +167,7 @@ fn compile_and_run(name: &str, source: &str, config: Config) -> Option<i32> {
         .iter()
         .map(|(path, module)| (path.clone(), lower_module(module, &global)))
         .collect();
-    println!("Before decor: {:?}", &ir_map);
+    println!("Before decor: {:?}", ir_map);
     decor(&mut ir_map, &global);
     println!("After decor: {:?}", ir_map);
     if config.lower {

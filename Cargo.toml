@@ -10,3 +10,20 @@ codespan-reporting = "0.13.1"
 logos = "0.16.1"
 rand = "0.10.1"
 rayon = "1.11.0"
+
+[lints.clippy]
+all = { level = "warn", priority = -1 }
+correctness = { level = "deny", priority = -1 }
+suspicious = { level = "warn", priority = -1 }
+style = { level = "warn", priority = -1 }
+complexity = { level = "warn", priority = -1 }
+perf = { level = "warn", priority = -1 }
+# Curated pedantic: high signal, low noise for compiler code.
+redundant_clone = "warn"
+redundant_closure_for_method_calls = "warn"
+map_unwrap_or = "warn"
+too_many_arguments = "warn"
+unreadable_literal = "warn"
+# Error is ~312 bytes (holds Expr/Type); boxing it adds churn
+# for no runtime gain in this prototype.
+result_large_err = "allow"

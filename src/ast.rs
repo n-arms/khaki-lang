@@ -405,7 +405,7 @@ impl Expr {
                 if let Some(expr) = expr {
                     expr.get_type()
                 } else {
-                    return Type::unit(*span);
+                    Type::unit(*span)
                 }
             }
             Expr::Array(_, _, elem_type, span) => Type::slice(elem_type.clone().unwrap(), *span),
@@ -479,7 +479,7 @@ impl fmt::Display for Type {
                 } else {
                     format!("[{}]", items.join(", "))
                 };
-                let result = self.children.last().clone().unwrap();
+                let result = self.children.last().unwrap();
                 let args: Vec<_> = self
                     .children
                     .iter()
@@ -488,7 +488,7 @@ impl fmt::Display for Type {
                     .collect();
                 write!(f, "func{generics}({}) -> {result}", args.join(", "))
             }
-            TypeKind::Any(name) => write!(f, "any[{name}] {}", &self.children[0]),
+            TypeKind::Any(name) => write!(f, "any[{name}] {}", self.children[0]),
             TypeKind::Named(path, name) => write!(f, "{path:?}{name}"),
             TypeKind::Cor(path, name) => write!(f, "{path:?}<cor {name}>"),
             TypeKind::Primitive(prim) => match prim {

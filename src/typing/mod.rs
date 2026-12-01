@@ -66,11 +66,7 @@ pub fn type_program(modules: &mut HashMap<Vec<String>, Module>) -> Result<Global
                 path,
                 span: func.result.span,
             };
-            if let Err(err) = type_function(&path, func, &env) {
-                Some(err)
-            } else {
-                None
-            }
+            type_function(&path, func, &env).err()
         })
         .collect();
     if errors.is_empty() {
@@ -88,7 +84,7 @@ fn type_function(_path: &Path, func: &mut Func, global: &Global) -> Result<(), E
         scope.set_var(name.clone(), typ.clone());
     }
 
-    check_expr(&mut func.body, &func.result, &global, &mut local, &scope)?;
+    check_expr(&mut func.body, &func.result, global, &mut local, &scope)?;
 
     let sub = local.solve(func.result.span)?;
     sub.func(func);

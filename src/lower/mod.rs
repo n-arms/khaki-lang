@@ -54,7 +54,7 @@ fn lower_func(func: &ast::Func, global: &Global) -> ir::Func {
         });
     }
     for (name, typ) in &func.args {
-        let witness = lower_witness(typ, &mut fb, &env, &global);
+        let witness = lower_witness(typ, &mut fb, &env, global);
         let slot = fb.slot(typ.clone(), witness);
         env.set_var(name.clone(), slot.clone());
         let arg = ir::Arg(slot.0.clone(), slot.1.clone(), slot.2.clone());
@@ -141,7 +141,7 @@ fn lower_expr(expr: &ast::Expr, fb: &mut FuncBuilder, env: &mut Env, global: &Gl
                     Type::unit(*span),
                     unit_witness(),
                     ir::Value::Store,
-                    vec![result_ptr.clone(), else_result],
+                    vec![result_ptr, else_result],
                     *span,
                 );
                 fb.end_block(ir::End::Jump(finally_branch, *span));
@@ -244,7 +244,7 @@ fn lower_expr(expr: &ast::Expr, fb: &mut FuncBuilder, env: &mut Env, global: &Gl
                     let elem_witness = lower_witness(&result, fb, env, global);
                     let elem_ptr = fb.instr(
                         Type::ptr(result.clone(), *span),
-                        ptr_witness.clone(),
+                        ptr_witness,
                         ir::Value::IndexRef(elem_witness),
                         vec![backing_ptr, arg_vals[1].clone()],
                         *span,
@@ -261,21 +261,21 @@ fn lower_expr(expr: &ast::Expr, fb: &mut FuncBuilder, env: &mut Env, global: &Gl
                 ast::Op::Arith(arith) => fb.instr(
                     result,
                     result_witness,
-                    ir::Value::Op(ir::Op::Arith(arith.clone())),
+                    ir::Value::Op(ir::Op::Arith(*arith)),
                     arg_vals,
                     *span,
                 ),
                 ast::Op::Cmp(cmp) => fb.instr(
                     result,
                     result_witness,
-                    ir::Value::Op(ir::Op::Cmp(cmp.clone())),
+                    ir::Value::Op(ir::Op::Cmp(*cmp)),
                     arg_vals,
                     *span,
                 ),
                 ast::Op::Logic(logic) => fb.instr(
                     result,
                     result_witness,
-                    ir::Value::Op(ir::Op::Logic(logic.clone())),
+                    ir::Value::Op(ir::Op::Logic(*logic)),
                     arg_vals,
                     *span,
                 ),
@@ -293,7 +293,7 @@ fn lower_expr(expr: &ast::Expr, fb: &mut FuncBuilder, env: &mut Env, global: &Gl
                     fb.instr(
                         result,
                         result_witness.clone(),
-                        ir::Value::FieldGet(0, vec![result_witness.clone()]),
+                        ir::Value::FieldGet(0, vec![result_witness]),
                         vec![arg_vals[0].clone()],
                         *span,
                     )
@@ -419,14 +419,14 @@ fn lower_expr(expr: &ast::Expr, fb: &mut FuncBuilder, env: &mut Env, global: &Gl
                 vec![],
                 *span,
             );
-            let slice = fb.instr(
+
+            fb.instr(
                 result,
                 result_witness,
                 ir::Value::PackStruct(Path::new(vec![], *span), "Slice".into()),
                 vec![array_ptr, array_size],
                 *span,
-            );
-            slice
+            )
         }
         ast::Expr::Any(expr, any_meta, span) => {
             let expr_val = lower_expr(expr, fb, env, global);
@@ -601,8 +601,8 @@ fn lower_witness(typ: &Type, fb: &mut FuncBuilder, env: &Env, global: &Global) -
                         span,
                     );
                     let total_size = fb.instr(
-                        usize_type.clone(),
-                        usize_witness.clone(),
+                        usize_type,
+                        usize_witness,
                         ir::Value::Op(ir::Op::Arith(ast::Arith::Mul)),
                         vec![size, count],
                         span,
@@ -686,7 +686,7 @@ fn struct_witness(fields: Vec<ir::Witness>, fb: &mut FuncBuilder, span: Span) ->
     // alignment (padding before it), and the struct's total size is rounded up
     // to a multiple of the largest field alignment (trailing padding). The size
     // is therefore order-dependent, so we walk the fields in order.
-    let align_up = |value: usize, align: usize| (value + align - 1) / align * align;
+    let align_up = |value: usize, align: usize| value.div_ceil(align) * align;
 
     // Empty struct: no fields, so no padding.
     if fields.is_empty() {
@@ -866,7 +866,7 @@ fn lower_lvalue_ref(
                 *span,
             );
             let (_, field_index) = meta.as_ref().unwrap();
-            let container_ptr = lower_lvalue_ref(&expr, fb, env, global);
+            let container_ptr = lower_lvalue_ref(expr, fb, env, global);
             fb.instr(
                 result,
                 result_witness,
@@ -880,7 +880,7 @@ fn lower_lvalue_ref(
             let index = lower_expr(&args[1], fb, env, global);
             let span = *span;
             let backing_ptr = fb.instr(
-                Type::ptr(Type::ptr(lvalue_type.clone(), span), span),
+                Type::ptr(Type::ptr(lvalue_type, span), span),
                 pointer_witness(),
                 ir::Value::FieldGet(
                     0,
