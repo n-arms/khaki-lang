@@ -1,8 +1,5 @@
 use core::{fmt, hash};
-use std::{
-    collections::{HashMap, HashSet},
-    hash::Hash,
-};
+use std::{collections::HashMap, hash::Hash};
 
 use crate::ord_map::OrdMap;
 
@@ -77,25 +74,6 @@ pub struct Func {
     pub body: Expr,
 }
 
-impl Func {
-    pub fn arg_types(&self) -> Vec<Type> {
-        self.args.iter().map(|(_, typ)| typ.clone()).collect()
-    }
-
-    pub fn result_type(&self, path: &Path) -> Type {
-        if self.is_cor {
-            let generics = self
-                .generics
-                .iter()
-                .map(|generic| Type::generic(generic.clone(), self.result.span))
-                .collect();
-            Type::named(path.clone(), self.name.clone(), generics, self.result.span)
-        } else {
-            self.result.clone()
-        }
-    }
-}
-
 pub fn constructor_name(strukt: &str) -> String {
     strukt.to_owned()
 }
@@ -105,10 +83,6 @@ pub struct Type {
     pub kind: TypeKind,
     pub span: Span,
     pub children: Vec<Type>,
-}
-
-pub fn generic_name(name: &str, id: usize) -> String {
-    format!("{name}_{id}")
 }
 
 impl hash::Hash for Type {
@@ -316,18 +290,6 @@ impl Type {
             children: Vec::new(),
         }
     }
-
-    pub fn unifs(&self) -> HashSet<usize> {
-        let mut unifs: HashSet<_> = self
-            .children
-            .iter()
-            .flat_map(|child| child.unifs())
-            .collect();
-        if let TypeKind::Unif(unif) = &self.kind {
-            unifs.insert(*unif);
-        }
-        unifs
-    }
 }
 
 #[derive(Clone, PartialEq, Eq, Hash, Debug)]
@@ -400,7 +362,6 @@ pub enum Cmp {
 pub enum Logic {
     And,
     Or,
-    Xor,
     Not,
 }
 

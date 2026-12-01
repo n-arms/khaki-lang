@@ -1,5 +1,5 @@
 use crate::{
-    ast::{AnyMeta, Expr, IntType, Literal, Op, Path, Prim, Span, Stmt, Type, TypeKind},
+    ast::{AnyMeta, Arith, Expr, IntType, Literal, Op, Path, Prim, Span, Stmt, Type, TypeKind},
     typing::{
         Error,
         env::{Global, Local, Scope},
@@ -176,6 +176,10 @@ pub fn infer_expr(
                     }
                     local.unify(arg_type, Type::slice(result.clone(), *span), *span)?;
                     result
+                }
+                Op::Arith(Arith::BitNot) => {
+                    local.unify_int(args[0].get_type(), *span);
+                    args[0].get_type()
                 }
                 Op::Arith(_) => {
                     local.unify(args[0].get_type(), args[1].get_type(), *span)?;

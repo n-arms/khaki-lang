@@ -280,6 +280,14 @@ mod tests {
     }
 
     #[test]
+    fn bit_not() {
+        assert_eq!(
+            compile_and_run("bit_not", "func main(): I32 = ~(~5)", Config::default()),
+            5
+        )
+    }
+
+    #[test]
     fn pack_unpack() {
         assert_eq!(
             compile_and_run(

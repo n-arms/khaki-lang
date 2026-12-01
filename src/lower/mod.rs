@@ -9,7 +9,6 @@ use crate::{
 
 mod builder;
 pub mod decor;
-pub mod place;
 
 #[derive(Clone, Default)]
 struct Env {
@@ -502,19 +501,6 @@ fn witness_witness() -> ir::Witness {
 
 pub fn generic_name(name: &str, id: usize) -> String {
     format!("{name}_{id}")
-}
-
-/// Collect `(generic name, instantiated type)` pairs by walking the callee's
-/// declared result type and the call's concrete result type in parallel.
-fn instantiate_generics(declared: &Type, instantiated: &Type, out: &mut Vec<(String, Type)>) {
-    match &declared.kind {
-        TypeKind::Generic(name, _) => out.push((name.clone(), instantiated.clone())),
-        _ => {
-            for (declared, instantiated) in declared.children.iter().zip(&instantiated.children) {
-                instantiate_generics(declared, instantiated, out);
-            }
-        }
-    }
 }
 
 /// Turn a witness into a slot holding a runtime `Witness` value, so it can be
