@@ -591,33 +591,15 @@ fn emit_instr(instr: &Instr, text: &mut Text, vals: &mut LlvmVals, declared: &mu
                 text.pushln(format!("{bool} = zext i1 {cmp} to i8"));
                 store_result(bool, text);
             }
-            Op::Logic(logic) => {
-                let args: Vec<_> = instr
-                    .args
-                    .iter()
-                    .map(|arg| load_slot(arg, text, vals))
-                    .collect();
+            Op::Logic(Logic::Not) => {
+                let arg = load_slot(&instr.args[0], text, vals);
                 let temp = vals.fresh();
-                let op_name = match logic {
-                    Logic::And => "and",
-                    Logic::Or => "or",
-                    Logic::Not => "xor",
-                };
-
-                let suffix = if let Some(arg) = args.get(1) {
-                    format!(", {arg}")
-                } else {
-                    // boolean not: Bool is i8 with values 0/1, so flip the low bit
-                    ", 1".into()
-                };
-
                 let result_type = emit_type(&instr.result.1);
-                text.pushln(format!(
-                    "{temp} = {op_name} {result_type} {}{suffix}",
-                    args[0]
-                ));
+                // Bool is i8 with values 0/1, so flip the low bit
+                text.pushln(format!("{temp} = xor {result_type} {arg}, 1"));
                 store_result(temp, text);
             }
+            Op::Logic(_) => unreachable!("&& and || lower to branches"),
         },
         Value::Call => {
             // list of (type, val) pairs
