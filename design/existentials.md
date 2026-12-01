@@ -1,16 +1,14 @@
 # existential types are hard to type check
-There are two primary criteria to ensure that it isn't possible to "leak" existential types (store them in containers):
+An opened existential is a skolem that lives in the block where `open`
+appears, plus nested blocks. Parent and sibling blocks can't use it.
 
 ## The scope that opens the existential type can't return it
-This is easy enough, check that the result type of the scope that opens the existential type doesn't contain the existential type.
+Each `Block` exit checks its tail-result type for skolems opened in that
+block or below, and the function exit checks the body type the same way.
 
-## Unification variables from outside the opening scope can't be unified with types 
-Ideas:
-1. Don't allow unifying with variables outside of the current scope
-2. Before entering a scope, create a list of unification variables. At some point, check that none of these unification variables contain a type that includes the existential type
-3. Don't worry about it for now :)
-
-In an ideal world we would:
-- Have an expression level `open()` built-in function, that takes an existential and skolomizes it
-- This type can't be named (since its been skolomized), so the only other type it can be unified with is one from the same AST node but at a different time (ie a for loop that repeatedly `open`s existentials from a list and tries to use functions from one on types from another)
-  - This in theory needs some kind of unification guard to prevent, but that seems like a later concern
+## Unification variables from outside the opening scope can't be unified with types
+Each block entry snapshots `next_unif`. On exit, every variable bound
+before that snapshot is checked for skolems opened inside the block.
+Same-block variables are never checked, so uses after the `open` work.
+Alpha skolems from unifying `any`/`func` types are never recorded, so
+they pass through the check untouched.

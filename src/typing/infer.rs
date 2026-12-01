@@ -213,7 +213,7 @@ pub fn infer_expr(
                         let span = *span;
                         return Err(Error::BadOpen(expr.clone(), span));
                     };
-                    let skolemized = local.skolem(name.clone(), *span);
+                    let skolemized = local.open(name.clone(), *span);
                     let TypeKind::Generic(_, id) = &skolemized.kind else {
                         unreachable!()
                     };
@@ -262,6 +262,8 @@ pub fn infer_expr(
             *meta = Some((result_type, generics));
         }
         Expr::Block(stmts, result, span) => {
+            let span = *span;
+            local.enter_block();
             let mut inner = scope.clone();
             for stmt in stmts {
                 match stmt {
@@ -276,7 +278,7 @@ pub fn infer_expr(
                     }
                     Stmt::Set(lval, expr) => {
                         infer_expr(lval, global, local, &inner)?;
-                        ensure_lvalue(lval, *span)?;
+                        ensure_lvalue(lval, span)?;
                         infer_expr(expr, global, local, &inner)?;
                         let expr_type = expr.get_type();
                         let span = expr_type.span;
@@ -290,6 +292,11 @@ pub fn infer_expr(
             if let Some(result) = result {
                 infer_expr(result, global, local, &inner)?;
             }
+            let tail = match result {
+                Some(tail) => tail.get_type(),
+                None => Type::unit(span),
+            };
+            local.exit_block(&tail, span)?;
         }
         Expr::Field(struct_expr, field_name, typ, span) => {
             infer_expr(struct_expr, global, local, scope)?;
