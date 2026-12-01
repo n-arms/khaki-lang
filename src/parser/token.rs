@@ -4,6 +4,7 @@ use logos::Logos;
 
 #[derive(Logos, Clone, Debug, PartialEq)]
 #[logos(skip r"[ \t\r\n\f]+")]
+#[logos(skip(r"//[^\n]*", allow_greedy = true))]
 pub enum TokenKind {
     #[token("(")]
     LeftParen,
@@ -167,5 +168,32 @@ impl fmt::Display for TokenKind {
             TokenKind::LogicAnd => write!(f, "&&"),
             TokenKind::LogicOr => write!(f, "||"),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::parser::scan_program;
+
+    #[test]
+    fn line_comments_are_skipped() {
+        let source = "func main(): I32 = 0 // trailing\n// full line\nfunc other(): I32 = 1";
+        let tokens = scan_program(source).unwrap();
+        let kinds: Vec<TokenKind> = tokens.into_iter().map(|(kind, _)| kind).collect();
+        let plain = scan_program("func main(): I32 = 0 func other(): I32 = 1").unwrap();
+        let plain_kinds: Vec<TokenKind> = plain.into_iter().map(|(kind, _)| kind).collect();
+        assert_eq!(kinds, plain_kinds);
+    }
+
+    #[test]
+    fn comment_does_not_shift_spans() {
+        let source = "func // comment\nmain";
+        let tokens = scan_program(source).unwrap();
+        assert_eq!(tokens.len(), 2);
+        assert_eq!(tokens[0].0, TokenKind::Func);
+        assert_eq!(tokens[1].0, TokenKind::Name);
+        assert_eq!(tokens[0].1.start, 0);
+        assert_eq!(tokens[1].1.start, source.find("main").unwrap());
     }
 }
