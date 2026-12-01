@@ -167,7 +167,6 @@ pub fn infer_expr(
                 }
                 Op::Constructor(..) => local.fresh(*span),
                 Op::SliceIndex => {
-                    let result = local.fresh(*span);
                     let mut arg_type = args[0].get_type();
                     local.apply_type(&mut arg_type);
                     local.unify(
@@ -182,6 +181,7 @@ pub fn infer_expr(
                         *typ = Some(arg_type.children[0].clone());
                         return Ok(());
                     }
+                    let result = local.fresh(*span);
                     local.unify(arg_type, Type::slice(result.clone(), *span), *span)?;
                     result
                 }

@@ -102,26 +102,35 @@ impl Local {
     }
 
     pub fn solve(mut self, span: Span) -> Result<Sub, Error> {
-        // All we need to do here is:
-        // 1. Instatiate all the unknown unifs
-        // 2. Check that all the integer unifs have been instaniated to integer types
+        // Default only int-constrained unifs to isize. Anything else
+        // left over is ambiguous, so error instead of guessing.
         let isize_type = Type::int(IntType::isize(), span);
-        while let Some(typ) = self.unifs.iter().next().copied() {
-            self.unify(
-                Type {
-                    kind: TypeKind::Unif(typ),
+        let ints = std::mem::take(&mut self.ints);
+        for (typ, _) in &ints {
+            let mut resolved = typ.clone();
+            self.sub.typ(&mut resolved);
+            if let TypeKind::Unif(unif) = resolved.kind
+                && self.unifs.contains(&unif)
+            {
+                self.unify(
+                    Type {
+                        kind: TypeKind::Unif(unif),
+                        span,
+                        children: vec![],
+                    },
+                    isize_type.clone(),
                     span,
-                    children: vec![],
-                },
-                isize_type.clone(),
-                span,
-            )?;
+                )?;
+            }
         }
-        for (mut typ, span) in self.ints.drain(0..) {
+        for (mut typ, span) in ints {
             self.sub.typ(&mut typ);
             if !matches!(typ.kind, TypeKind::Primitive(Prim::Int(..))) {
                 return Err(Error::BadInt(typ.clone(), span));
             }
+        }
+        if !self.unifs.is_empty() {
+            return Err(Error::UnconstrainedType(span));
         }
         Ok(self.sub)
     }

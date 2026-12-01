@@ -632,4 +632,33 @@ mod tests {
             3
         )
     }
+
+    #[test]
+    fn empty_array_elem_needs_annotation() {
+        assert!(
+            crate::compile_and_run(
+                "empty_array_elem",
+                "func main(): U64 = size_of([5] {})",
+                Config::default()
+            )
+            .is_none()
+        )
+    }
+
+    #[test]
+    fn ptr_cast_target_needs_annotation() {
+        assert!(
+            crate::compile_and_run(
+                "ptr_cast_target",
+                r#"
+                func main(): U64 = {
+                    let x = 0;
+                    size_of(ptr_cast(x&)*)
+                }
+            "#,
+                Config::default()
+            )
+            .is_none()
+        )
+    }
 }
