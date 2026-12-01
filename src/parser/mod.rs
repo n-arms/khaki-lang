@@ -354,22 +354,23 @@ fn module<'a, I: Input<'a, Token = TokenKind, Span = SimpleSpan>>(
                 prefix(101, just(TokenKind::Open), move |_, inner, e| {
                     Expr::Op(Op::Open(None), vec![inner], None, get_span(e, file_id))
                 }),
-                prefix(94, just(TokenKind::Bang), move |_, inner, e| {
-                    Expr::Op(
-                        Op::Logic(Logic::Not),
-                        vec![inner],
-                        None,
-                        get_span(e, file_id),
-                    )
-                }),
-                prefix(94, just(TokenKind::BitNot), move |_, inner, e| {
-                    Expr::Op(
-                        Op::Arith(Arith::BitNot),
-                        vec![inner],
-                        None,
-                        get_span(e, file_id),
-                    )
-                }),
+                prefix(
+                    94,
+                    choice((
+                        just(TokenKind::Bang),
+                        just(TokenKind::BitNot),
+                        just(TokenKind::Dash),
+                    )),
+                    move |op, inner, e| {
+                        let op = match op {
+                            TokenKind::Bang => Op::Logic(Logic::Not),
+                            TokenKind::BitNot => Op::Arith(Arith::BitNot),
+                            TokenKind::Dash => Op::Arith(Arith::Neg),
+                            _ => unreachable!(),
+                        };
+                        Expr::Op(op, vec![inner], None, get_span(e, file_id))
+                    },
+                ),
                 postfix(
                     100,
                     just(TokenKind::Dot).ignore_then(name(input)),

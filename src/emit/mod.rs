@@ -482,6 +482,14 @@ fn emit_instr(instr: &Instr, text: &mut Text, vals: &mut LlvmVals, declared: &mu
                 store_result(temp, text);
             }
             Op::Arith(arith) => {
+                if matches!(arith, Arith::Neg) {
+                    let a = load_slot(&instr.args[0], text, vals);
+                    let temp = vals.fresh();
+                    let result_type = emit_type(&instr.result.1);
+                    text.pushln(format!("{temp} = sub {result_type} 0, {a}"));
+                    store_result(temp, text);
+                    return;
+                }
                 let args: Vec<_> = instr
                     .args
                     .iter()
@@ -513,6 +521,7 @@ fn emit_instr(instr: &Instr, text: &mut Text, vals: &mut LlvmVals, declared: &mu
                     Arith::BitNot => "xor",
                     Arith::BitXor => "xor",
                     Arith::Max => unreachable!(),
+                    Arith::Neg => unreachable!(),
                 };
 
                 let suffix = if let Some(arg) = args.get(1) {

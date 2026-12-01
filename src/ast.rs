@@ -354,6 +354,7 @@ pub enum Op {
 pub enum Arith {
     Add,
     Sub,
+    Neg,
     Mul,
     Div,
     Urem,
