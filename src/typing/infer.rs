@@ -112,7 +112,9 @@ pub fn infer_expr(
                     if !local.is_cor() {
                         return Err(Error::AwaitOutsideCor(*span));
                     }
-                    let TypeKind::Cor(path, _) = args[0].get_type().kind else {
+                    let mut cor_arg = args[0].get_type();
+                    local.apply_type(&mut cor_arg);
+                    let TypeKind::Cor(path, _) = &cor_arg.kind else {
                         let span = *span;
                         return Err(Error::NeedsTypeAnnotation(expr.clone(), span));
                     };
@@ -123,7 +125,11 @@ pub fn infer_expr(
                     let cor_name = path.path.last().unwrap();
                     let cor_result = global.get_cor(&path.popped(), cor_name)?;
                     let mut sub = Sub::default();
-                    for (name, typ) in cor_result.generics.iter().zip(args[0].get_type().children) {
+                    for (name, typ) in cor_result
+                        .generics
+                        .iter()
+                        .zip(cor_arg.children.iter().cloned())
+                    {
                         sub.set_generic(name.clone(), typ);
                     }
                     let mut cor_type = cor_result.result.clone();
@@ -161,8 +167,8 @@ pub fn infer_expr(
                 }
                 Op::Constructor(..) => local.fresh(*span),
                 Op::SliceIndex => {
-                    let result = local.fresh(*span);
-                    let arg_type = args[0].get_type();
+                    let mut arg_type = args[0].get_type();
+                    local.apply_type(&mut arg_type);
                     local.unify(
                         args[1].get_type(),
                         Type::int(IntType::usize(), *span),
@@ -175,6 +181,7 @@ pub fn infer_expr(
                         *typ = Some(arg_type.children[0].clone());
                         return Ok(());
                     }
+                    let result = local.fresh(*span);
                     local.unify(arg_type, Type::slice(result.clone(), *span), *span)?;
                     result
                 }
@@ -200,7 +207,8 @@ pub fn infer_expr(
                     Type::bool(*span)
                 }
                 Op::Open(meta) => {
-                    let any_type = args[0].get_type();
+                    let mut any_type = args[0].get_type();
+                    local.apply_type(&mut any_type);
                     let TypeKind::Any(name) = any_type.kind.clone() else {
                         let span = *span;
                         return Err(Error::BadOpen(expr.clone(), span));
@@ -285,7 +293,8 @@ pub fn infer_expr(
         }
         Expr::Field(struct_expr, field_name, typ, span) => {
             infer_expr(struct_expr, global, local, scope)?;
-            let struct_type = struct_expr.get_type();
+            let mut struct_type = struct_expr.get_type();
+            local.apply_type(&mut struct_type);
             let TypeKind::Named(struct_path, struct_name) = &struct_type.kind else {
                 return Err(Error::NeedsTypeAnnotation(
                     struct_expr.as_ref().clone(),

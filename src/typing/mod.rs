@@ -28,6 +28,7 @@ pub enum Error {
     BadLValue(Expr, Span),
     BadArraySize(usize, Span),
     BadInt(Type, Span),
+    UnconstrainedType(Span),
     UnknownPath(Path),
     CantUnifyAcrossOpen(Type, Span),
     BadOpen(Expr, Span),
@@ -45,6 +46,7 @@ impl Error {
             | Error::BadLValue(_, span)
             | Error::BadArraySize(_, span)
             | Error::BadInt(_, span)
+            | Error::UnconstrainedType(span)
             | Error::CantUnifyAcrossOpen(_, span)
             | Error::BadOpen(_, span) => *span,
             Error::UnknownPath(path) => path.span,
@@ -107,6 +109,7 @@ impl Display for Error {
             }
             Error::BadArraySize(size, _) => write!(f, "Invalid array size {size}"),
             Error::BadInt(typ, _) => write!(f, "Bad integer type {typ}"),
+            Error::UnconstrainedType(_) => write!(f, "Type annotation required"),
             Error::UnknownPath(path) => write!(f, "Unknown path {path:?}"),
             Error::CantUnifyAcrossOpen(typ, _) => write!(f, "Cannot unify across open type {typ}"),
             Error::BadOpen(..) => write!(f, "Cannot open expression"),

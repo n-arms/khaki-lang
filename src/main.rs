@@ -592,4 +592,73 @@ mod tests {
             7
         )
     }
+
+    #[test]
+    fn field_through_generic_call() {
+        assert_eq!(
+            compile_and_run(
+                "field_through_generic",
+                r#"
+                struct Foo {
+                    x: I32
+                }
+                func ident[t](x: t): t = x
+                func main(): I32 = ident(Foo(3)).x
+            "#,
+                Config::default()
+            ),
+            3
+        )
+    }
+
+    #[test]
+    fn await_through_generic_call() {
+        assert_eq!(
+            compile_and_run(
+                "await_through_generic",
+                r#"
+                cor foo(): I32 = 3
+                func ident[t](x: t): t = x
+                cor bar(): I32 = ident(foo())!
+                func main(): I32 = {
+                    let b = bar();
+                    let result = 0;
+                    bar::poll(b&, result&);
+                    result
+                }
+            "#,
+                Config::default()
+            ),
+            3
+        )
+    }
+
+    #[test]
+    fn empty_array_elem_needs_annotation() {
+        assert!(
+            crate::compile_and_run(
+                "empty_array_elem",
+                "func main(): U64 = size_of([5] {})",
+                Config::default()
+            )
+            .is_none()
+        )
+    }
+
+    #[test]
+    fn ptr_cast_target_needs_annotation() {
+        assert!(
+            crate::compile_and_run(
+                "ptr_cast_target",
+                r#"
+                func main(): U64 = {
+                    let x = 0;
+                    size_of(ptr_cast(x&)*)
+                }
+            "#,
+                Config::default()
+            )
+            .is_none()
+        )
+    }
 }
