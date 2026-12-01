@@ -278,6 +278,25 @@ mod tests {
     }
 
     #[test]
+    fn unary_minus() {
+        assert_eq!(
+            compile_and_run(
+                "unary_minus",
+                r#"
+                func main(): I32 = {
+                    let x = 5;
+                    let neg_x = -x;
+                    let neg_sum = -(x + 2);
+                    neg_x + neg_sum + 19
+                }
+            "#,
+                Config::default()
+            ),
+            7
+        )
+    }
+
+    #[test]
     fn pack_unpack() {
         assert_eq!(
             compile_and_run(

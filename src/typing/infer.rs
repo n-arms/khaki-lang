@@ -192,7 +192,7 @@ pub fn infer_expr(
                     local.unify(arg_type, Type::slice(result.clone(), *span), *span)?;
                     result
                 }
-                Op::Arith(Arith::BitNot) => {
+                Op::Arith(Arith::BitNot | Arith::Neg) => {
                     local.unify_int(args[0].get_type(), *span);
                     args[0].get_type()
                 }
