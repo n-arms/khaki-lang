@@ -306,6 +306,22 @@ mod tests {
     }
 
     #[test]
+    fn bool_equality() {
+        assert_eq!(
+            compile_and_run(
+                "bool_equality",
+                r#"
+                func main(): I32 = {
+                    if (True == True) != (True == False) { 1 } else { 0 }
+                }
+            "#,
+                Config::default()
+            ),
+            1
+        )
+    }
+
+    #[test]
     fn bit_not() {
         assert_eq!(
             compile_and_run("bit_not", "func main(): I32 = ~(~5)", Config::default()),
