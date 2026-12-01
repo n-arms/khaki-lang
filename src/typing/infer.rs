@@ -124,7 +124,7 @@ pub fn infer_expr(
                     let cor_result = global.get_cor(&path.popped(), cor_name)?;
                     let mut sub = Sub::default();
                     for (name, typ) in cor_result.generics.iter().zip(args[0].get_type().children) {
-                        sub.set_generic(name.clone(), typ.clone());
+                        sub.set_generic(name.clone(), typ);
                     }
                     let mut cor_type = cor_result.result.clone();
                     sub.typ(&mut cor_type);

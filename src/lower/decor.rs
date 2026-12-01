@@ -97,7 +97,7 @@ fn build_coroutine(
             args: vec![],
             span,
         });
-        env.set_var(generic_name(name, 0), slot.clone());
+        env.set_var(generic_name(name, 0), slot);
     }
 
     let cor_type = Type::named(
@@ -382,7 +382,7 @@ fn build_coroutine(
                     Type::unit(span),
                     unit_witness(),
                     Value::Store,
-                    vec![result_slot.clone(), slot.clone()],
+                    vec![result_slot.clone(), slot],
                     span,
                 );
                 let true_slot = fb.instr(

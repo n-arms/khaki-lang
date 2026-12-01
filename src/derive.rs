@@ -63,7 +63,7 @@ pub fn derive_cor_structs(module_path: Path, modules: &mut HashMap<Vec<String>, 
             let cor_type = Type::cor(
                 module_path.with(func.name.clone(), span),
                 "witness".into(),
-                cor_generic_types.clone(),
+                cor_generic_types,
                 span,
             );
             let cor_func = Func {
