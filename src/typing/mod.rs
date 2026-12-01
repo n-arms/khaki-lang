@@ -80,7 +80,7 @@ pub fn type_program(modules: &mut HashMap<Vec<String>, Module>) -> Result<Global
     }
 }
 
-fn type_function(path: &Path, func: &mut Func, global: &Global) -> Result<(), Error> {
+fn type_function(_path: &Path, func: &mut Func, global: &Global) -> Result<(), Error> {
     let mut local = Local::new(func.is_cor);
     let mut scope = Scope::default();
 

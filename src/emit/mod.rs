@@ -10,7 +10,6 @@ use crate::{
     ir::{Arg, BlockId, End, Func, Instr, Module, Op, Slot, Value, Witness},
 };
 
-mod cor;
 mod text;
 
 fn str_list<I: AsRef<str>>(elems: impl IntoIterator<Item = I>) -> String {
@@ -218,7 +217,7 @@ fn emit_end(
     end: &End,
     text: &mut Text,
     vals: &mut LlvmVals,
-    declared: &mut HashSet<Slot>,
+    _declared: &mut HashSet<Slot>,
 ) -> Vec<BlockId> {
     match end {
         End::Jump(block_id, _) => {
@@ -511,13 +510,16 @@ fn emit_instr(instr: &Instr, text: &mut Text, vals: &mut LlvmVals, declared: &mu
                     Arith::ShiftRight => "lshr",
                     Arith::BitAnd => "and",
                     Arith::BitOr => "or",
-                    Arith::BitNot => todo!(),
+                    Arith::BitNot => "xor",
                     Arith::BitXor => "xor",
                     Arith::Max => unreachable!(),
                 };
 
                 let suffix = if let Some(arg) = args.get(1) {
                     format!(", {arg}")
+                } else if matches!(arith, Arith::BitNot) {
+                    // bitwise not: xor with all ones (`-1` works for any int width)
+                    ", -1".into()
                 } else {
                     "".into()
                 };
@@ -584,7 +586,6 @@ fn emit_instr(instr: &Instr, text: &mut Text, vals: &mut LlvmVals, declared: &mu
                 let op_name = match logic {
                     Logic::And => "and",
                     Logic::Or => "or",
-                    Logic::Xor => "xor",
                     Logic::Not => "xor",
                 };
 

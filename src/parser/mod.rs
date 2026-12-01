@@ -364,6 +364,14 @@ fn module<'a, I: Input<'a, Token = TokenKind, Span = SimpleSpan>>(
                         get_span(e, file_id),
                     )
                 }),
+                prefix(94, just(TokenKind::BitNot), move |_, inner, e| {
+                    Expr::Op(
+                        Op::Arith(Arith::BitNot),
+                        vec![inner],
+                        None,
+                        get_span(e, file_id),
+                    )
+                }),
                 postfix(
                     100,
                     just(TokenKind::Dot).ignore_then(name(input)),

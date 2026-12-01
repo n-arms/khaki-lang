@@ -52,6 +52,7 @@ pub struct Instr {
     pub result: Slot,
     pub value: Value,
     pub args: Vec<Slot>,
+    #[allow(dead_code)]
     pub span: Span,
 }
 
@@ -96,7 +97,7 @@ pub enum Op {
 
 #[derive(Clone)]
 pub enum End {
-    Jump(BlockId, Span),
+    Jump(BlockId, #[allow(dead_code)] Span),
     JumpIf {
         slot: Slot,
         then_branch: BlockId,
@@ -119,16 +120,6 @@ pub enum End {
     },
     Yield(BlockId, Span),
     Return(Slot, Span),
-}
-
-impl Witness {
-    pub fn is_static(&self) -> bool {
-        if let Witness::Static { .. } = self {
-            true
-        } else {
-            false
-        }
-    }
 }
 
 impl End {

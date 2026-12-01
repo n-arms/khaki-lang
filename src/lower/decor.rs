@@ -63,7 +63,7 @@ fn build_coroutine(
     generics: &[String],
 ) -> (Func, Func, Func, Struct) {
     // Enumerates the slots that need to be saved
-    let CorSlots { saved_slots, .. } = saved_slots(cor);
+    let saved_slots = saved_slots(cor);
     let (state_map, states) = build_block_state_maps(cor);
     let saved_map: HashMap<Slot, usize> = saved_slots
         .iter()
@@ -592,14 +592,8 @@ fn decor_witness(
     }
 }
 
-struct CorSlots {
-    saved_slots: Vec<Slot>,
-    temp_slots: Vec<Slot>,
-}
-
-fn saved_slots(func: &Func) -> CorSlots {
+fn saved_slots(func: &Func) -> Vec<Slot> {
     let mut saved = Vec::new();
-    let mut all = HashSet::new();
     for block in func.blocks.values() {
         let mut defined: HashSet<Slot> = HashSet::new();
         for instr in &block.instrs {
@@ -609,7 +603,6 @@ fn saved_slots(func: &Func) -> CorSlots {
                 }
             }
             defined.insert(instr.result.clone());
-            all.insert(&instr.result);
 
             if let Value::Ref = instr.value {
                 if !saved.contains(&instr.args[0]) {
@@ -617,20 +610,14 @@ fn saved_slots(func: &Func) -> CorSlots {
                 }
             }
         }
-        all.extend(block.end.result_slots());
-    }
-
-    let mut temp_slots = Vec::new();
-
-    for slot in all {
-        if !saved.contains(slot) {
-            temp_slots.push(slot.clone());
+        for slot in block.end.result_slots() {
+            if !saved.contains(slot) {
+                saved.push(slot.clone());
+            }
         }
     }
-    CorSlots {
-        saved_slots: saved,
-        temp_slots,
-    }
+
+    saved
 }
 
 /// Calculate all the slots that need to be saved / restored over await points
