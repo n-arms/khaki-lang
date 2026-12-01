@@ -53,6 +53,7 @@ pub struct Local {
     sub: Sub,
     unifs: HashSet<usize>,
     ints: Vec<(Type, Span)>,
+    int_or_bools: Vec<(Type, Span)>,
     is_cor: bool,
     block_marks: Vec<usize>,
     opened: Vec<(String, usize)>,
@@ -66,6 +67,7 @@ impl Local {
             sub: Sub::default(),
             unifs: HashSet::new(),
             ints: Vec::new(),
+            int_or_bools: Vec::new(),
             is_cor,
             block_marks: Vec::new(),
             opened: Vec::new(),
@@ -155,7 +157,8 @@ impl Local {
         // left over is ambiguous, so error instead of guessing.
         let isize_type = Type::int(IntType::isize(), span);
         let ints = std::mem::take(&mut self.ints);
-        for (typ, _) in &ints {
+        let int_or_bools = std::mem::take(&mut self.int_or_bools);
+        for (typ, _) in ints.iter().chain(int_or_bools.iter()) {
             let mut resolved = typ.clone();
             self.sub.typ(&mut resolved);
             if let TypeKind::Unif(unif) = resolved.kind
@@ -178,6 +181,15 @@ impl Local {
                 return Err(Error::BadInt(typ.clone(), span));
             }
         }
+        for (mut typ, span) in int_or_bools {
+            self.sub.typ(&mut typ);
+            if !matches!(
+                typ.kind,
+                TypeKind::Primitive(Prim::Int(..)) | TypeKind::Primitive(Prim::Bool)
+            ) {
+                return Err(Error::BadInt(typ.clone(), span));
+            }
+        }
         if !self.unifs.is_empty() {
             return Err(Error::UnconstrainedType(span));
         }
@@ -190,6 +202,10 @@ impl Local {
 
     pub fn unify_int(&mut self, typ: Type, span: Span) {
         self.ints.push((typ, span));
+    }
+
+    pub fn unify_int_or_bool(&mut self, typ: Type, span: Span) {
+        self.int_or_bools.push((typ, span));
     }
 }
 

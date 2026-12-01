@@ -552,7 +552,7 @@ fn emit_instr(instr: &Instr, text: &mut Text, vals: &mut LlvmVals, declared: &mu
                 let cmp = vals.fresh();
                 let bool = vals.fresh();
                 let arg_type = emit_type(&instr.args[0].1);
-                let signed = IntType::from_type(&instr.args[0].1).unwrap().is_signed();
+                let signed = IntType::from_type(&instr.args[0].1).is_some_and(|t| t.is_signed());
 
                 let op = match cmp_op {
                     Cmp::Lt => {

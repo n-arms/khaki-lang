@@ -1,5 +1,7 @@
 use crate::{
-    ast::{AnyMeta, Arith, Expr, IntType, Literal, Op, Path, Prim, Span, Stmt, Type, TypeKind},
+    ast::{
+        AnyMeta, Arith, Cmp, Expr, IntType, Literal, Op, Path, Prim, Span, Stmt, Type, TypeKind,
+    },
     typing::{
         Error, Uses,
         env::{Global, Local, Scope},
@@ -201,10 +203,14 @@ pub fn infer_expr(
                     local.unify_int(args[0].get_type(), *span);
                     args[0].get_type()
                 }
-                Op::Cmp(_) => {
+                Op::Cmp(cmp) => {
                     local.unify(args[0].get_type(), args[1].get_type(), *span)?;
-                    local.unify_int(args[0].get_type(), *span);
-                    // TODO: support comparisons for things that aren't integers
+                    match cmp {
+                        Cmp::Eq | Cmp::Ne => local.unify_int_or_bool(args[0].get_type(), *span),
+                        Cmp::Lt | Cmp::Le | Cmp::Gt | Cmp::Ge => {
+                            local.unify_int(args[0].get_type(), *span)
+                        }
+                    }
                     Type::bool(*span)
                 }
                 Op::Logic(_) => {
