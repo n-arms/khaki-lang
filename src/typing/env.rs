@@ -87,7 +87,14 @@ impl Local {
     pub fn unify(&mut self, mut a: Type, mut b: Type, span: Span) -> Result<(), Error> {
         self.apply_type(&mut a);
         self.apply_type(&mut b);
-        unify(&a, &b, span, &mut self.unifs, &mut self.sub)
+        unify(
+            &a,
+            &b,
+            span,
+            &mut self.unifs,
+            &mut self.sub,
+            &mut self.next_unif,
+        )
     }
 
     pub fn apply_type(&self, typ: &mut Type) {
