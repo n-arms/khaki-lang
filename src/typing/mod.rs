@@ -2,7 +2,7 @@ use core::fmt;
 use std::{collections::HashMap, fmt::Display};
 
 use crate::{
-    ast::{Expr, Func, Module, Path, Span, Type},
+    ast::{Expr, Func, Module, Path, Span, Stmt, Type, TypeKind},
     typing::{
         env::{Global, Local, Scope},
         infer::check_expr,
@@ -32,6 +32,7 @@ pub enum Error {
     UnknownPath(Path),
     CantUnifyAcrossOpen(Type, Span),
     BadOpen(Expr, Span),
+    Private(String, Span),
 }
 
 impl Error {
@@ -48,7 +49,8 @@ impl Error {
             | Error::BadInt(_, span)
             | Error::UnconstrainedType(span)
             | Error::CantUnifyAcrossOpen(_, span)
-            | Error::BadOpen(_, span) => *span,
+            | Error::BadOpen(_, span)
+            | Error::Private(_, span) => *span,
             Error::UnknownPath(path) => path.span,
         }
     }
@@ -62,13 +64,20 @@ pub fn type_program(modules: &mut HashMap<Vec<String>, Module>) -> Result<Global
     let env = Global::new(sigs);
     let errors: Vec<_> = modules
         .iter_mut()
-        .flat_map(|(path, module)| module.funcs.iter_mut().map(|func| (path.clone(), func)))
-        .filter_map(|(path, (_, func))| {
+        .flat_map(|(path, module)| {
+            let uses = build_uses(&module.uses);
+            module
+                .funcs
+                .iter_mut()
+                .map(|func| (path.clone(), uses.clone(), func))
+                .collect::<Vec<_>>()
+        })
+        .filter_map(|(path, uses, (_, func))| {
             let path = Path {
                 path,
                 span: func.result.span,
             };
-            type_function(&path, func, &env).err()
+            type_function(&path, &uses, func, &env).err()
         })
         .collect();
     if errors.is_empty() {
@@ -78,7 +87,111 @@ pub fn type_program(modules: &mut HashMap<Vec<String>, Module>) -> Result<Global
     }
 }
 
-fn type_function(_path: &Path, func: &mut Func, global: &Global) -> Result<(), Error> {
+pub type Uses = HashMap<String, (Vec<String>, String)>;
+
+fn build_uses(paths: &[Path]) -> Uses {
+    let mut uses = HashMap::new();
+    for path in paths {
+        if let Some(name) = path.path.last().cloned() {
+            let module = path.path[..path.path.len() - 1].to_vec();
+            uses.entry(name)
+                .or_insert((module, path.path.last().unwrap().clone()));
+        }
+    }
+    uses
+}
+
+fn resolve_named(global: &Global, current: &Path, uses: &Uses, path: &mut Path, name: &str) {
+    if !path.path.is_empty() {
+        return;
+    }
+    if let Some((module, item)) = uses.get(name) {
+        path.path = module.clone();
+        let _ = item;
+        return;
+    }
+    if !current.path.is_empty() {
+        let probe = Path::new(current.path.clone(), path.span);
+        if global.get_struct(&probe, name).is_ok() || global.get_func(&probe, name).is_ok() {
+            path.path = current.path.clone();
+        }
+    }
+}
+
+fn resolve_type(global: &Global, current: &Path, uses: &Uses, typ: &mut Type) {
+    for child in &mut typ.children {
+        resolve_type(global, current, uses, child);
+    }
+    if let TypeKind::Named(path, name) = &mut typ.kind {
+        let name = name.clone();
+        resolve_named(global, current, uses, path, &name);
+    }
+}
+
+fn resolve_expr_types(global: &Global, current: &Path, uses: &Uses, expr: &mut Expr) {
+    match expr {
+        Expr::Var(..) | Expr::Literal(..) => {}
+        Expr::Func(path, name, _, _) => {
+            let name = name.clone();
+            resolve_named(global, current, uses, path, &name);
+        }
+        Expr::Op(_, args, _, _) => {
+            for arg in args {
+                resolve_expr_types(global, current, uses, arg);
+            }
+        }
+        Expr::Call(func, args, _, _) => {
+            resolve_expr_types(global, current, uses, func);
+            for arg in args {
+                resolve_expr_types(global, current, uses, arg);
+            }
+        }
+        Expr::Block(stmts, tail, _) => {
+            for stmt in stmts {
+                match stmt {
+                    Stmt::Let(_, annot, val) => {
+                        if let Some(annot) = annot {
+                            resolve_type(global, current, uses, annot);
+                        }
+                        resolve_expr_types(global, current, uses, val);
+                    }
+                    Stmt::Set(lval, val) => {
+                        resolve_expr_types(global, current, uses, lval);
+                        resolve_expr_types(global, current, uses, val);
+                    }
+                    Stmt::Expr(val) => resolve_expr_types(global, current, uses, val),
+                }
+            }
+            if let Some(tail) = tail {
+                resolve_expr_types(global, current, uses, tail);
+            }
+        }
+        Expr::Field(inner, _, _, _) => resolve_expr_types(global, current, uses, inner),
+        Expr::Array(_, elems, elem_type, _) => {
+            for elem in elems.iter_mut().flatten() {
+                resolve_expr_types(global, current, uses, elem);
+            }
+            if let Some(elem_type) = elem_type {
+                resolve_type(global, current, uses, elem_type);
+            }
+        }
+        Expr::Any(inner, _, _) => resolve_expr_types(global, current, uses, inner),
+    }
+}
+
+fn type_function(
+    current: &Path,
+    uses: &Uses,
+    func: &mut Func,
+    global: &Global,
+) -> Result<(), Error> {
+    for (_, typ) in &mut func.args {
+        resolve_type(global, current, uses, typ);
+    }
+    resolve_type(global, current, uses, &mut func.result);
+    if let Some(body) = &mut func.body {
+        resolve_expr_types(global, current, uses, body);
+    }
     let mut local = Local::new(func.is_cor);
     let mut scope = Scope::default();
 
@@ -88,7 +201,15 @@ fn type_function(_path: &Path, func: &mut Func, global: &Global) -> Result<(), E
 
     local.enter_block();
     if let Some(body) = &mut func.body {
-        check_expr(body, &func.result, global, &mut local, &scope)?;
+        check_expr(
+            body,
+            &func.result,
+            global,
+            current,
+            uses,
+            &mut local,
+            &scope,
+        )?;
         let tail = body.get_type();
         local.exit_block(&tail, func.result.span)?;
     }
@@ -118,6 +239,7 @@ impl Display for Error {
             Error::UnknownPath(path) => write!(f, "Unknown path {path:?}"),
             Error::CantUnifyAcrossOpen(typ, _) => write!(f, "Cannot unify across open type {typ}"),
             Error::BadOpen(..) => write!(f, "Cannot open expression"),
+            Error::Private(name, _) => write!(f, "{name} is private"),
         }
     }
 }

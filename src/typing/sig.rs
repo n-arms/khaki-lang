@@ -7,12 +7,13 @@ use crate::{
     typing::solve::CorResult,
 };
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct FuncDef {
     pub generics: Vec<String>,
     pub args: Vec<(String, Type)>,
     pub result: Type,
     pub is_cor: bool,
+    pub is_pub: bool,
 }
 
 impl FuncDef {
@@ -41,6 +42,7 @@ pub fn build_sig(module: &Module) -> ModuleSig {
                     args: func.args.clone(),
                     result: func.result.clone(),
                     is_cor: func.is_cor,
+                    is_pub: func.is_pub,
                 },
             )
         })

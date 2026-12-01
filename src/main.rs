@@ -87,7 +87,7 @@ fn compile_and_run(name: &str, source: &str, config: Config) -> Option<i32> {
             ]
             .into_iter()
             .collect(),
-            is_pub: false,
+            is_pub: true,
         },
     );
 
@@ -103,7 +103,7 @@ fn compile_and_run(name: &str, source: &str, config: Config) -> Option<i32> {
             ]
             .into_iter()
             .collect(),
-            is_pub: false,
+            is_pub: true,
         },
     );
 
@@ -115,7 +115,7 @@ fn compile_and_run(name: &str, source: &str, config: Config) -> Option<i32> {
             args: vec![("x".into(), Type::ptr(Type::generic("t", span), span))],
             result: Type::ptr(Type::generic("u", span), span),
             is_cor: false,
-            is_pub: false,
+            is_pub: true,
             is_builtin: false,
             body: Some(Expr::Op(
                 Op::Builtin("transmute".into()),
@@ -134,7 +134,7 @@ fn compile_and_run(name: &str, source: &str, config: Config) -> Option<i32> {
             args: vec![("x".into(), Type::generic("t", span))],
             result: Type::int(IntType::usize(), span),
             is_cor: false,
-            is_pub: false,
+            is_pub: true,
             is_builtin: false,
             body: Some(Expr::Field(
                 Box::new(Expr::Op(
@@ -150,10 +150,11 @@ fn compile_and_run(name: &str, source: &str, config: Config) -> Option<i32> {
         },
     );
 
-    let module_path = Path::new(vec![], span);
-    derive_constructors(module_path.clone(), &mut module);
     let mut module_map = HashMap::from([(vec![], module)]);
-    derive_cor_structs(module_path, &mut module_map);
+    for (path, module) in module_map.iter_mut() {
+        derive_constructors(Path::new(path.clone(), span), module);
+    }
+    derive_cor_structs(&mut module_map);
     let type_result = type_program(&mut module_map);
     let global = match type_result {
         Ok(type_result) => type_result,
@@ -235,6 +236,125 @@ mod tests {
 
     fn compile_and_run(name: &str, source: &str, config: Config) -> i32 {
         crate::compile_and_run(name, source, config).unwrap()
+    }
+
+    fn compile_and_run_modules(name: &str, sources: Vec<(Vec<String>, &str)>) -> Option<i32> {
+        let mut module_map: std::collections::HashMap<Vec<String>, crate::ast::Module> =
+            std::collections::HashMap::new();
+        for (i, (path, source)) in sources.iter().enumerate() {
+            let tokens = scan_program(source).unwrap();
+            let module = parse_program(source, &tokens, i).unwrap();
+            module_map.insert(path.clone(), module);
+        }
+        let span = Span::new(0, 0, 0);
+        {
+            let module = module_map.get_mut(&vec![]).unwrap();
+            module.structs.insert(
+                "Slice".into(),
+                Struct {
+                    name: "Slice".into(),
+                    span,
+                    generics: vec!["t".into()],
+                    fields: [
+                        ("ptr".into(), Type::ptr(Type::generic("t", span), span)),
+                        ("length".into(), Type::int(IntType::usize(), span)),
+                    ]
+                    .into_iter()
+                    .collect(),
+                    is_pub: true,
+                },
+            );
+            module.structs.insert(
+                "Witness".into(),
+                Struct {
+                    name: "Witness".into(),
+                    span,
+                    generics: vec![],
+                    fields: [
+                        ("size".into(), Type::int(IntType::usize(), span)),
+                        ("align".into(), Type::int(IntType::usize(), span)),
+                    ]
+                    .into_iter()
+                    .collect(),
+                    is_pub: true,
+                },
+            );
+            module.funcs.insert(
+                "ptr_cast".into(),
+                Func {
+                    name: "ptr_cast".into(),
+                    generics: vec!["t".into(), "u".into()],
+                    args: vec![("x".into(), Type::ptr(Type::generic("t", span), span))],
+                    result: Type::ptr(Type::generic("u", span), span),
+                    is_cor: false,
+                    is_pub: true,
+                    is_builtin: false,
+                    body: Some(Expr::Op(
+                        Op::Builtin("transmute".into()),
+                        vec![Expr::Var("x".into(), None, span)],
+                        None,
+                        span,
+                    )),
+                },
+            );
+            module.funcs.insert(
+                "size_of".into(),
+                Func {
+                    name: "size_of".into(),
+                    generics: vec!["t".into()],
+                    args: vec![("x".into(), Type::generic("t", span))],
+                    result: Type::int(IntType::usize(), span),
+                    is_cor: false,
+                    is_pub: true,
+                    is_builtin: false,
+                    body: Some(Expr::Field(
+                        Box::new(Expr::Op(
+                            Op::WitnessOf,
+                            vec![Expr::Var("x".into(), None, span)],
+                            None,
+                            span,
+                        )),
+                        "size".into(),
+                        None,
+                        span,
+                    )),
+                },
+            );
+        }
+        for (path, module) in module_map.iter_mut() {
+            derive_constructors(Path::new(path.clone(), span), module);
+        }
+        derive_cor_structs(&mut module_map);
+        let global = type_program(&mut module_map).ok()?;
+        let mut ir_map: std::collections::HashMap<_, _> = module_map
+            .iter()
+            .map(|(path, module)| (path.clone(), lower_module(module, &global)))
+            .collect();
+        decor(&mut ir_map, &global);
+        let llvm = ir_map
+            .iter()
+            .map(|(path, module)| emit_module(path, module))
+            .collect::<Vec<_>>()
+            .join("\n")
+            + "\n"
+            + &emit_prelude();
+        let exe_path = format!("./target/{name}");
+        let file_path = format!("./target/{name}.ll");
+        fs::write(&file_path, llvm).unwrap();
+        let clang_output = Command::new("clang")
+            .args(["-mllvm", "-opaque-pointers", &file_path, "-o", &exe_path])
+            .output()
+            .expect("Failed to run clang");
+        assert!(clang_output.status.success());
+        let output = Command::new(&exe_path)
+            .output()
+            .expect("Failed to run compiler exe");
+        Some(
+            output
+                .status
+                .code()
+                .expect("Compiled exe likely segfaulted"),
+        )
     }
 
     #[test]
@@ -746,6 +866,65 @@ mod tests {
                 }
             "#,
                 Config::default()
+            )
+            .is_none()
+        )
+    }
+
+    #[test]
+    fn cross_module_qualified() {
+        assert_eq!(
+            compile_and_run_modules(
+                "cross_qual",
+                vec![
+                    (vec!["mymod".into()], "pub func add1(x: I32): I32 = x + 1"),
+                    (vec![], "func main(): I32 = mymod::add1(5)"),
+                ],
+            )
+            .unwrap(),
+            6
+        )
+    }
+
+    #[test]
+    fn cross_module_use() {
+        assert_eq!(
+            compile_and_run_modules(
+                "cross_use",
+                vec![
+                    (vec!["mymod".into()], "pub func add1(x: I32): I32 = x + 1"),
+                    (vec![], "use mymod::add1; func main(): I32 = add1(5)",),
+                ],
+            )
+            .unwrap(),
+            6
+        )
+    }
+
+    #[test]
+    fn cross_module_struct() {
+        assert_eq!(
+            compile_and_run_modules(
+                "cross_struct",
+                vec![
+                    (vec!["mymod".into()], "pub struct Box[t] { inner: t }",),
+                    (vec![], "use mymod::Box; func main(): I32 = Box(3).inner",),
+                ],
+            )
+            .unwrap(),
+            3
+        )
+    }
+
+    #[test]
+    fn cross_module_private_rejected() {
+        assert!(
+            compile_and_run_modules(
+                "cross_priv",
+                vec![
+                    (vec!["mymod".into()], "func secret(): I32 = 7"),
+                    (vec![], "func main(): I32 = mymod::secret()"),
+                ],
             )
             .is_none()
         )
