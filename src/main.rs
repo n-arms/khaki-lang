@@ -592,4 +592,44 @@ mod tests {
             7
         )
     }
+
+    #[test]
+    fn field_through_generic_call() {
+        assert_eq!(
+            compile_and_run(
+                "field_through_generic",
+                r#"
+                struct Foo {
+                    x: I32
+                }
+                func ident[t](x: t): t = x
+                func main(): I32 = ident(Foo(3)).x
+            "#,
+                Config::default()
+            ),
+            3
+        )
+    }
+
+    #[test]
+    fn await_through_generic_call() {
+        assert_eq!(
+            compile_and_run(
+                "await_through_generic",
+                r#"
+                cor foo(): I32 = 3
+                func ident[t](x: t): t = x
+                cor bar(): I32 = ident(foo())!
+                func main(): I32 = {
+                    let b = bar();
+                    let result = 0;
+                    bar::poll(b&, result&);
+                    result
+                }
+            "#,
+                Config::default()
+            ),
+            3
+        )
+    }
 }
