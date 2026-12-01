@@ -160,6 +160,8 @@ impl Sub {
             self.typ(typ);
         }
         self.typ(&mut func.result);
-        self.expr(&mut func.body);
+        if let Some(body) = &mut func.body {
+            self.expr(body);
+        }
     }
 }

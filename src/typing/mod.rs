@@ -87,9 +87,11 @@ fn type_function(_path: &Path, func: &mut Func, global: &Global) -> Result<(), E
     }
 
     local.enter_block();
-    check_expr(&mut func.body, &func.result, global, &mut local, &scope)?;
-    let tail = func.body.get_type();
-    local.exit_block(&tail, func.result.span)?;
+    if let Some(body) = &mut func.body {
+        check_expr(body, &func.result, global, &mut local, &scope)?;
+        let tail = body.get_type();
+        local.exit_block(&tail, func.result.span)?;
+    }
 
     let sub = local.solve(func.result.span)?;
     sub.func(func);

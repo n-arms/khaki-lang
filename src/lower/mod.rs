@@ -66,7 +66,11 @@ fn lower_func(func: &ast::Func, global: &Global) -> ir::Func {
             span,
         })
     }
-    let result_slot = lower_expr(&func.body, &mut fb, &mut env, global);
+    let body = func
+        .body
+        .as_ref()
+        .expect("builtin func has no body to lower");
+    let result_slot = lower_expr(body, &mut fb, &mut env, global);
     fb.end_block(ir::End::Return(result_slot, func.result.span));
     fb.finish(func.name.clone(), func.is_cor, args, func.result.clone())
 }

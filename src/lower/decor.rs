@@ -475,6 +475,7 @@ fn build_coroutine(
         generics: generics.to_vec(),
         fields,
         span,
+        is_pub: false,
     };
 
     (constructor, poll, witness_builder, strukt)

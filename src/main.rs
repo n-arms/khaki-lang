@@ -87,6 +87,7 @@ fn compile_and_run(name: &str, source: &str, config: Config) -> Option<i32> {
             ]
             .into_iter()
             .collect(),
+            is_pub: false,
         },
     );
 
@@ -102,6 +103,7 @@ fn compile_and_run(name: &str, source: &str, config: Config) -> Option<i32> {
             ]
             .into_iter()
             .collect(),
+            is_pub: false,
         },
     );
 
@@ -113,12 +115,14 @@ fn compile_and_run(name: &str, source: &str, config: Config) -> Option<i32> {
             args: vec![("x".into(), Type::ptr(Type::generic("t", span), span))],
             result: Type::ptr(Type::generic("u", span), span),
             is_cor: false,
-            body: Expr::Op(
+            is_pub: false,
+            is_builtin: false,
+            body: Some(Expr::Op(
                 Op::Builtin("transmute".into()),
                 vec![Expr::Var("x".into(), None, span)],
                 None,
                 span,
-            ),
+            )),
         },
     );
 
@@ -130,7 +134,9 @@ fn compile_and_run(name: &str, source: &str, config: Config) -> Option<i32> {
             args: vec![("x".into(), Type::generic("t", span))],
             result: Type::int(IntType::usize(), span),
             is_cor: false,
-            body: Expr::Field(
+            is_pub: false,
+            is_builtin: false,
+            body: Some(Expr::Field(
                 Box::new(Expr::Op(
                     Op::WitnessOf,
                     vec![Expr::Var("x".into(), None, span)],
@@ -140,7 +146,7 @@ fn compile_and_run(name: &str, source: &str, config: Config) -> Option<i32> {
                 "size".into(),
                 None,
                 span,
-            ),
+            )),
         },
     );
 

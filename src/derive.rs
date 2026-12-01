@@ -41,7 +41,9 @@ pub fn derive_constructors(module_path: Path, module: &mut Module) {
             args: func_args,
             result,
             is_cor: false,
-            body,
+            is_pub: false,
+            is_builtin: false,
+            body: Some(body),
         };
 
         module.funcs.insert(strukt.name.clone(), func);
@@ -75,19 +77,23 @@ pub fn derive_cor_structs(module_path: Path, modules: &mut HashMap<Vec<String>, 
                 ],
                 result: Type::bool(span),
                 is_cor: false,
-                body: Expr::Op(Op::Builtin("todo".into()), vec![], None, span),
+                is_pub: false,
+                is_builtin: false,
+                body: Some(Expr::Op(Op::Builtin("todo".into()), vec![], None, span)),
             };
             let cor_struct = Struct {
                 name: func.name.clone(),
                 generics: cor_generics,
                 fields: OrdMap::new(),
                 span: func.result.span,
+                is_pub: false,
             };
             cor_parts.push((
                 func.name.clone(),
                 Module {
                     structs: HashMap::from([(func.name.clone(), cor_struct)]),
                     funcs: HashMap::from([(cor_func.name.clone(), cor_func)]),
+                    uses: Vec::new(),
                 },
             ));
         }

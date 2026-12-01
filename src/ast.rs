@@ -54,6 +54,9 @@ impl Hash for Path {
 pub struct Module {
     pub structs: HashMap<String, Struct>,
     pub funcs: HashMap<String, Func>,
+    // Wired in module resolution PR.
+    #[allow(dead_code)]
+    pub uses: Vec<Path>,
 }
 
 #[derive(Clone, Debug)]
@@ -62,6 +65,9 @@ pub struct Struct {
     pub generics: Vec<String>,
     pub fields: OrdMap<String, Type>,
     pub span: Span,
+    // Wired in module resolution PR.
+    #[allow(dead_code)]
+    pub is_pub: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -71,7 +77,12 @@ pub struct Func {
     pub args: Vec<(String, Type)>,
     pub result: Type,
     pub is_cor: bool,
-    pub body: Expr,
+    // Wired in module resolution PR.
+    #[allow(dead_code)]
+    pub is_pub: bool,
+    #[allow(dead_code)]
+    pub is_builtin: bool,
+    pub body: Option<Expr>,
 }
 
 pub fn constructor_name(strukt: &str) -> String {

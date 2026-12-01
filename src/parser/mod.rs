@@ -550,9 +550,16 @@ fn module<'a, I: Input<'a, Token = TokenKind, Span = SimpleSpan>>(
     let arg = name(input)
         .then_ignore(just(TokenKind::Colon))
         .then(typ.clone());
-    let func = just(TokenKind::Func)
-        .to(false)
-        .or(just(TokenKind::Cor).to(true))
+    let is_pub = just(TokenKind::Pub).or_not().map(|o| o.is_some());
+    let is_builtin = just(TokenKind::Builtin).or_not().map(|o| o.is_some());
+    let func = is_pub
+        .clone()
+        .then(is_builtin)
+        .then(
+            just(TokenKind::Func)
+                .to(false)
+                .or(just(TokenKind::Cor).to(true)),
+        )
         .then(name(input))
         .then(generics.clone())
         .then(
@@ -561,37 +568,58 @@ fn module<'a, I: Input<'a, Token = TokenKind, Span = SimpleSpan>>(
         )
         .then_ignore(just(TokenKind::Colon))
         .then(typ.clone())
-        .then_ignore(just(TokenKind::Equals))
-        .then(expr)
+        .then(just(TokenKind::Equals).ignore_then(expr).or_not())
         .map(
-            |(((((is_cor, name), generics), args), result), body)| Func {
+            |(((((((is_pub, is_builtin), is_cor), name), generics), args), result), body)| Func {
                 name,
                 generics,
                 args,
                 result,
                 body,
                 is_cor,
+                is_pub,
+                is_builtin,
             },
         );
-    let strukt = just(TokenKind::Struct)
-        .ignore_then(upper_name(input))
+    let strukt = is_pub
+        .then_ignore(just(TokenKind::Struct))
+        .then(upper_name(input))
         .then(generics)
         .then_ignore(just(TokenKind::LeftBrace))
         .then(field.repeated().collect::<Vec<_>>())
         .then_ignore(just(TokenKind::RightBrace))
-        .map_with(move |((name, generics), fields), e| Struct {
+        .map_with(move |(((is_pub, name), generics), fields), e| Struct {
             name,
             generics,
             fields: fields.into_iter().collect(),
             span: get_span(e, file_id),
+            is_pub,
         });
-    strukt
+    let path_elem = name(input).or(upper_name(input));
+    let use_path = path_elem
+        .clone()
+        .then(
+            just(TokenKind::DoubleColon)
+                .ignore_then(path_elem.clone())
+                .repeated()
+                .collect::<Vec<_>>(),
+        )
+        .map_with(move |(first, mut rest), e| {
+            rest.insert(0, first);
+            Path::new(rest, get_span(e, file_id))
+        });
+    let use_decl = just(TokenKind::Use)
+        .ignore_then(use_path)
+        .then_ignore(just(TokenKind::Semicolon).or_not());
+    use_decl
         .repeated()
         .collect::<Vec<_>>()
+        .then(strukt.repeated().collect::<Vec<_>>())
         .then(func.repeated().collect::<Vec<_>>())
-        .map(|(structs, funcs)| Module {
+        .map(|((uses, structs), funcs)| Module {
             structs: structs.into_iter().map(|s| (s.name.clone(), s)).collect(),
             funcs: funcs.into_iter().map(|f| (f.name.clone(), f)).collect(),
+            uses,
         })
 }
 
@@ -794,5 +822,51 @@ mod tests {
             }
         "#;
         test_parse(source);
+    }
+
+    #[test]
+    fn use_decl() {
+        let source = r#"
+            use std::slice::Slice;
+            use foo::bar;
+            func main(): I32 = 0
+        "#;
+        let tokens = scan_program(source).unwrap();
+        let module = parse_program(source, &tokens, 0).unwrap();
+        assert_eq!(module.uses.len(), 2);
+        assert_eq!(module.uses[0].path, vec!["std", "slice", "Slice"]);
+        assert_eq!(module.uses[1].path, vec!["foo", "bar"]);
+    }
+
+    #[test]
+    fn pub_items() {
+        let source = r#"
+            pub struct Box[t] {
+                inner: t
+            }
+            pub func make(x: I32): I32 = x
+            pub cor gen(): I32 = 0
+        "#;
+        let tokens = scan_program(source).unwrap();
+        let module = parse_program(source, &tokens, 0).unwrap();
+        assert!(module.structs["Box"].is_pub);
+        assert!(module.funcs["make"].is_pub);
+        assert!(module.funcs["gen"].is_pub);
+        assert!(!module.funcs["gen"].is_builtin);
+    }
+
+    #[test]
+    fn builtin_func() {
+        let source = r#"
+            builtin func transmute[t, u](x: t): u
+            pub builtin func witness_of[t](x: t): Witness
+            func main(): I32 = 0
+        "#;
+        let tokens = scan_program(source).unwrap();
+        let module = parse_program(source, &tokens, 0).unwrap();
+        assert!(module.funcs["transmute"].is_builtin);
+        assert!(module.funcs["transmute"].body.is_none());
+        assert!(module.funcs["witness_of"].is_builtin);
+        assert!(module.funcs["witness_of"].is_pub);
     }
 }
