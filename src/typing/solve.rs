@@ -20,8 +20,15 @@ pub fn unify(
 ) -> Result<(), Error> {
     use TypeKind::*;
     if a.kind == b.kind {
-        for (a, b) in a.children.iter().zip(&b.children) {
-            unify(a, b, span, unifs, sub)?;
+        if a.children.len() != b.children.len() {
+            return Err(Error::TypeMismatch(a.clone(), b.clone(), span));
+        }
+        for i in 0..a.children.len() {
+            let mut fresh_a = a.children[i].clone();
+            let mut fresh_b = b.children[i].clone();
+            sub.typ(&mut fresh_a);
+            sub.typ(&mut fresh_b);
+            unify(&fresh_a, &fresh_b, span, unifs, sub)?;
         }
     }
     match (&a.kind, &b.kind) {
@@ -44,6 +51,13 @@ pub fn unify(
     Ok(())
 }
 
+fn occurs(unif: usize, typ: &Type) -> bool {
+    if typ.kind == TypeKind::Unif(unif) {
+        return true;
+    }
+    typ.children.iter().any(|child| occurs(unif, child))
+}
+
 fn bind(
     unif: usize,
     typ: Type,
@@ -51,6 +65,16 @@ fn bind(
     unifs: &mut HashSet<usize>,
     sub: &mut Sub,
 ) -> Result<(), Error> {
+    let mut typ = typ;
+    sub.typ(&mut typ);
+    if occurs(unif, &typ) {
+        let var = Type {
+            kind: TypeKind::Unif(unif),
+            span,
+            children: Vec::new(),
+        };
+        return Err(Error::TypeMismatch(var, typ, span));
+    }
     unifs.remove(&unif);
     let mut new_sub = Sub::default();
     new_sub.set_unif(unif, typ.clone());
@@ -63,4 +87,78 @@ fn bind(
         sub.set_unif(unif, typ);
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ast::{IntType, Path};
+
+    fn span() -> Span {
+        Span::new(0, 0, 0)
+    }
+
+    fn i32() -> Type {
+        Type::int(IntType::signed(4), span())
+    }
+
+    fn pair(elems: Vec<Type>) -> Type {
+        Type::named(Path::new(vec![], span()), "Pair".into(), elems, span())
+    }
+
+    #[test]
+    fn rejects_infinite_type() {
+        let mut unifs = HashSet::from([0]);
+        let mut sub = Sub::default();
+        let var = Type {
+            kind: TypeKind::Unif(0),
+            span: span(),
+            children: Vec::new(),
+        };
+        let sliced = Type::slice(var, span());
+        assert!(bind(0, sliced, span(), &mut unifs, &mut sub).is_err());
+    }
+
+    #[test]
+    fn rejects_arity_mismatch() {
+        let mut unifs = HashSet::new();
+        let mut sub = Sub::default();
+        let one = pair(vec![i32()]);
+        let two = pair(vec![i32(), i32()]);
+        assert!(unify(&one, &two, span(), &mut unifs, &mut sub).is_err());
+    }
+
+    #[test]
+    fn bind_uses_existing_sub() {
+        let mut unifs = HashSet::from([0, 1]);
+        let mut sub = Sub::default();
+        let target = Type {
+            kind: TypeKind::Unif(1),
+            span: span(),
+            children: Vec::new(),
+        };
+        sub.set_unif(1, i32());
+        bind(0, target, span(), &mut unifs, &mut sub).unwrap();
+        let mut got = Type {
+            kind: TypeKind::Unif(0),
+            span: span(),
+            children: Vec::new(),
+        };
+        sub.typ(&mut got);
+        assert_eq!(got, i32());
+    }
+
+    #[test]
+    fn second_child_sees_first_binding() {
+        let mut unifs = HashSet::from([0]);
+        let mut sub = Sub::default();
+        let var = Type {
+            kind: TypeKind::Unif(0),
+            span: span(),
+            children: Vec::new(),
+        };
+        let left = pair(vec![var.clone(), Type::slice(var, span())]);
+        let right = pair(vec![i32(), Type::slice(i32(), span())]);
+        unify(&left, &right, span(), &mut unifs, &mut sub).unwrap();
+    }
 }
