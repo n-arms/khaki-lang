@@ -17,6 +17,7 @@ mod errors;
 mod ir;
 mod lower;
 mod ord_map;
+mod package;
 mod parser;
 mod typing;
 
@@ -38,7 +39,7 @@ fn compile_and_run(name: &str, source: &str, config: Config) -> Option<i32> {
     let parse_result = parse_program(source, &tokens, file_id);
     if parse_result.has_errors() {
         print_errors(
-            source,
+            &[source.to_owned()],
             parse_result
                 .errors()
                 .map(|e| {
@@ -160,7 +161,7 @@ fn compile_and_run(name: &str, source: &str, config: Config) -> Option<i32> {
         Ok(type_result) => type_result,
         Err(errors) => {
             print_errors(
-                source,
+                &[source.to_owned()],
                 errors.iter().map(|e| (e.to_string(), e.span())).collect(),
             );
             return None;
