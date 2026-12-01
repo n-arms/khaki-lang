@@ -270,6 +270,25 @@ mod tests {
     }
 
     #[test]
+    fn remainder_mixed_signs() {
+        assert_eq!(
+            compile_and_run(
+                "remainder_mixed",
+                r#"
+                use std::mem::transmute;
+                func main(): I64 = {
+                    let unsigned: U64 = 17 % 5;
+                    let signed: I64 = (0 - 17) % 5;
+                    transmute(unsigned) - signed
+                }
+            "#,
+                Config::default()
+            ),
+            4
+        )
+    }
+
+    #[test]
     fn bit_not() {
         assert_eq!(
             compile_and_run("bit_not", "func main(): I32 = ~(~5)", Config::default()),

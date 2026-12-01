@@ -344,8 +344,6 @@ fn module<'a, I: Input<'a, Token = TokenKind, Span = SimpleSpan>>(
                 just(TokenKind::LeftSquare),
                 just(TokenKind::Number),
             ));
-            let mul_op =
-                just(TokenKind::Star).and_is(just(TokenKind::Star).then(atom_start.clone()));
             let deref_op =
                 just(TokenKind::Star).and_is(just(TokenKind::Star).then(atom_start.clone().not()));
             let ref_op = just(TokenKind::Ampersand)
@@ -394,22 +392,24 @@ fn module<'a, I: Input<'a, Token = TokenKind, Span = SimpleSpan>>(
                 postfix(95, index, move |lhs, index, e| {
                     Expr::Op(Op::SliceIndex, vec![lhs, index], None, get_span(e, file_id))
                 }),
-                infix(left(94), mul_op, move |lhs, _, rhs, e| {
-                    Expr::Op(
-                        Op::Arith(Arith::Mul),
-                        vec![lhs, rhs],
-                        None,
-                        get_span(e, file_id),
-                    )
-                }),
-                infix(left(94), just(TokenKind::Slash), move |lhs, _, rhs, e| {
-                    Expr::Op(
-                        Op::Arith(Arith::Div),
-                        vec![lhs, rhs],
-                        None,
-                        get_span(e, file_id),
-                    )
-                }),
+                infix(
+                    left(94),
+                    choice((
+                        just(TokenKind::Star)
+                            .and_is(just(TokenKind::Star).then(atom_start.clone())),
+                        just(TokenKind::Slash),
+                        just(TokenKind::Percent),
+                    )),
+                    move |lhs, op, rhs, e| {
+                        let arith = match op {
+                            TokenKind::Star => Arith::Mul,
+                            TokenKind::Slash => Arith::Div,
+                            TokenKind::Percent => Arith::Urem,
+                            _ => unreachable!(),
+                        };
+                        Expr::Op(Op::Arith(arith), vec![lhs, rhs], None, get_span(e, file_id))
+                    },
+                ),
                 infix(left(93), just(TokenKind::Plus), move |lhs, _, rhs, e| {
                     Expr::Op(
                         Op::Arith(Arith::Add),
