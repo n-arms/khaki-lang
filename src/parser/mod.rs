@@ -11,8 +11,8 @@ use chumsky::{
 };
 
 use logos::Logos;
-use std::cell::LazyCell;
 use std::collections::HashMap;
+use std::sync::LazyLock;
 
 use crate::{
     ast::{
@@ -70,7 +70,7 @@ fn list<'a, I: Input<'a, Token = TokenKind, Span = SimpleSpan>, T: Clone>(
             rest
         })
         .or_not()
-        .map(|list| list.unwrap_or_default())
+        .map(std::option::Option::unwrap_or_default)
 }
 
 fn get_span<'src, 'b, I: Input<'src, Span = SimpleSpan>, E: ParserExtra<'src, I>>(
@@ -88,7 +88,7 @@ fn program<'a, I: Input<'a, Token = TokenKind, Span = SimpleSpan>>(
     module(input, file_id)
 }
 
-const INT_TYPES: LazyCell<HashMap<&'static str, IntType>> = LazyCell::new(|| {
+static INT_TYPES: LazyLock<HashMap<&'static str, IntType>> = LazyLock::new(|| {
     HashMap::from([
         ("U64", IntType::unsigned(8)),
         ("I64", IntType::signed(8)),
@@ -113,7 +113,7 @@ fn module<'a, I: Input<'a, Token = TokenKind, Span = SimpleSpan>>(
                 list(typ.clone(), file_id)
                     .delimited_by(just(TokenKind::LeftSquare), just(TokenKind::RightSquare))
                     .or_not()
-                    .map(|list| list.unwrap_or_default()),
+                    .map(std::option::Option::unwrap_or_default),
             )
             .map_with(
                 move |((path, name), children): ((Vec<String>, String), Vec<Type>), e| {
@@ -153,7 +153,7 @@ fn module<'a, I: Input<'a, Token = TokenKind, Span = SimpleSpan>>(
                 list(name(input), file_id)
                     .delimited_by(just(TokenKind::LeftSquare), just(TokenKind::RightSquare))
                     .or_not()
-                    .map(|g| g.unwrap_or_default()),
+                    .map(std::option::Option::unwrap_or_default),
             )
             .then(
                 list(typ.clone(), file_id)
@@ -209,7 +209,7 @@ fn module<'a, I: Input<'a, Token = TokenKind, Span = SimpleSpan>>(
                         .or_not(),
                 )
                 .map_with(move |((prefix, mut path), end), e| {
-                    if path.is_empty() && end == None {
+                    if path.is_empty() && end.is_none() {
                         Expr::Var(prefix, None, get_span(e, file_id))
                     } else {
                         path.insert(0, prefix);
@@ -543,7 +543,7 @@ fn module<'a, I: Input<'a, Token = TokenKind, Span = SimpleSpan>>(
     let generics = list(name(input), file_id)
         .delimited_by(just(TokenKind::LeftSquare), just(TokenKind::RightSquare))
         .or_not()
-        .map(|generics| generics.unwrap_or_default());
+        .map(std::option::Option::unwrap_or_default);
     let field = name(input)
         .then_ignore(just(TokenKind::Colon))
         .then(typ.clone());
@@ -581,7 +581,7 @@ fn module<'a, I: Input<'a, Token = TokenKind, Span = SimpleSpan>>(
         .then_ignore(just(TokenKind::RightBrace))
         .map_with(move |((name, generics), fields), e| Struct {
             name,
-            generics: generics,
+            generics,
             fields: fields.into_iter().collect(),
             span: get_span(e, file_id),
         });

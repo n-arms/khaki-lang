@@ -82,7 +82,7 @@ fn build_coroutine(
                 .map(|instr| instr.result.clone())
                 .chain(block.end.result_slots().into_iter().cloned())
         })
-        .map(|slot| (&slot.0[5..]).parse::<usize>().unwrap() + 1)
+        .map(|slot| slot.0[5..].parse::<usize>().unwrap() + 1)
         .max()
         .unwrap_or(0);
     let mut fb = FuncBuilder::new_at(start_block, start_slot);
@@ -97,7 +97,7 @@ fn build_coroutine(
             args: vec![],
             span,
         });
-        env.set_var(generic_name(name, 0), slot.clone());
+        env.set_var(generic_name(name, 0), slot);
     }
 
     let cor_type = Type::named(
@@ -287,7 +287,7 @@ fn build_coroutine(
                     &cor_witnesses,
                     span,
                 );
-                let next_state = state_map[&id];
+                let next_state = state_map[id];
                 let TypeKind::Cor(path, _) = cor_struct.1.kind.clone() else {
                     unreachable!()
                 };
@@ -382,7 +382,7 @@ fn build_coroutine(
                     Type::unit(span),
                     unit_witness(),
                     Value::Store,
-                    vec![result_slot.clone(), slot.clone()],
+                    vec![result_slot.clone(), slot],
                     span,
                 );
                 let true_slot = fb.instr(
@@ -453,7 +453,7 @@ fn build_coroutine(
             let arg = Arg(slot.0.clone(), slot.1.clone(), slot.2.clone());
             env.set_var(generic_name(generic, 0), slot.clone());
             fb.push(Instr {
-                result: slot.clone(),
+                result: slot,
                 value: Value::Arg(arg.clone()),
                 args: vec![],
                 span,
@@ -604,10 +604,10 @@ fn saved_slots(func: &Func) -> Vec<Slot> {
             }
             defined.insert(instr.result.clone());
 
-            if let Value::Ref = instr.value {
-                if !saved.contains(&instr.args[0]) {
-                    saved.push(instr.args[0].clone());
-                }
+            if let Value::Ref = instr.value
+                && !saved.contains(&instr.args[0])
+            {
+                saved.push(instr.args[0].clone());
             }
         }
         for slot in block.end.result_slots() {
@@ -622,7 +622,6 @@ fn saved_slots(func: &Func) -> Vec<Slot> {
 
 /// Calculate all the slots that need to be saved / restored over await points
 /// we don't do fine-grained tracking of which slot needs to be saved over which gap.
-
 /// Each basic block which ends in an `End::Yield` or `End::Await` gets a state number.
 fn build_block_state_maps(func: &Func) -> (HashMap<BlockId, usize>, Vec<BlockId>) {
     let mut state_map: HashMap<_, _> = func
