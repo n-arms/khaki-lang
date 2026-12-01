@@ -31,6 +31,7 @@ pub fn lower_module(module: &ast::Module, global: &Global) -> ir::Module {
         funcs: module
             .funcs
             .values()
+            .filter(|func| !func.is_builtin)
             .map(|func| (func.name.clone(), lower_func(func, global)))
             .collect(),
     }
@@ -66,7 +67,11 @@ fn lower_func(func: &ast::Func, global: &Global) -> ir::Func {
             span,
         })
     }
-    let result_slot = lower_expr(&func.body, &mut fb, &mut env, global);
+    let body = func
+        .body
+        .as_ref()
+        .expect("builtin func has no body to lower");
+    let result_slot = lower_expr(body, &mut fb, &mut env, global);
     fb.end_block(ir::End::Return(result_slot, func.result.span));
     fb.finish(func.name.clone(), func.is_cor, args, func.result.clone())
 }
@@ -298,13 +303,31 @@ fn lower_expr(expr: &ast::Expr, fb: &mut FuncBuilder, env: &mut Env, global: &Gl
                         *span,
                     )
                 }
-                ast::Op::WitnessOf => {
-                    let witness = lower_witness(&args[0].get_type(), fb, env, global);
-                    materialize_witness(fb, witness, *span)
-                }
             }
         }
         ast::Expr::Call(func, args, meta, span) => {
+            if let ast::Expr::Func(path, name, _, _) = func.as_ref() {
+                if path.path == vec!["std".to_owned(), "mem".to_owned()] && name == "transmute" {
+                    let arg_vals: Vec<_> = args
+                        .iter()
+                        .map(|arg| lower_expr(arg, fb, env, global))
+                        .collect();
+                    return fb.instr(
+                        result,
+                        result_witness,
+                        ir::Value::Op(ir::Op::Builtin("transmute".into())),
+                        arg_vals,
+                        *span,
+                    );
+                }
+                if path.path == vec!["std".to_owned(), "mem".to_owned()] && name == "witness_of" {
+                    for arg in args.iter() {
+                        lower_expr(arg, fb, env, global);
+                    }
+                    let witness = lower_witness(&args[0].get_type(), fb, env, global);
+                    return materialize_witness(fb, witness, *span);
+                }
+            }
             let func_val = lower_expr(func, fb, env, global);
             let (_, generics) = meta.clone().unwrap();
             let witness_args: Vec<_> = generics
@@ -423,7 +446,7 @@ fn lower_expr(expr: &ast::Expr, fb: &mut FuncBuilder, env: &mut Env, global: &Gl
             fb.instr(
                 result,
                 result_witness,
-                ir::Value::PackStruct(Path::new(vec![], *span), "Slice".into()),
+                ir::Value::PackStruct(crate::ast::std_slice_path(*span), "Slice".into()),
                 vec![array_ptr, array_size],
                 *span,
             )
@@ -451,7 +474,7 @@ fn lower_expr(expr: &ast::Expr, fb: &mut FuncBuilder, env: &mut Env, global: &Gl
                     fb.instr(
                         witness_type(*span),
                         witness_witness(),
-                        ir::Value::PackStruct(Path::new(vec![], *span), "Witness".into()),
+                        ir::Value::PackStruct(crate::ast::std_mem_path(*span), "Witness".into()),
                         vec![size_val, align_val],
                         *span,
                     )
@@ -469,7 +492,12 @@ fn lower_expr(expr: &ast::Expr, fb: &mut FuncBuilder, env: &mut Env, global: &Gl
 }
 
 fn witness_type(span: Span) -> Type {
-    Type::named(Path::new(vec![], span), "Witness".into(), vec![], span)
+    Type::named(
+        crate::ast::std_mem_path(span),
+        "Witness".into(),
+        vec![],
+        span,
+    )
 }
 
 fn unit_witness() -> ir::Witness {
@@ -528,7 +556,7 @@ fn materialize_witness(fb: &mut FuncBuilder, witness: ir::Witness, span: Span) -
             fb.instr(
                 witness_type(span),
                 witness_witness(),
-                ir::Value::PackStruct(Path::new(vec![], span), "Witness".into()),
+                ir::Value::PackStruct(crate::ast::std_mem_path(span), "Witness".into()),
                 vec![size_val, align_val],
                 span,
             )
@@ -610,7 +638,7 @@ fn lower_witness(typ: &Type, fb: &mut FuncBuilder, env: &Env, global: &Global) -
                     let witness_slot = fb.instr(
                         witness_type(span),
                         witness_witness(),
-                        ir::Value::PackStruct(Path::new(vec![], span), "".into()),
+                        ir::Value::PackStruct(crate::ast::std_mem_path(span), "".into()),
                         vec![total_size, align],
                         span,
                     );
@@ -646,7 +674,7 @@ fn lower_witness(typ: &Type, fb: &mut FuncBuilder, env: &Env, global: &Global) -
                         let witness_slot = fb.instr(
                             witness_type(span),
                             witness_witness(),
-                            ir::Value::PackStruct(Path::new(vec![], span), "Witness".into()),
+                            ir::Value::PackStruct(crate::ast::std_mem_path(span), "Witness".into()),
                             vec![size_val, align_val],
                             span,
                         );
@@ -761,7 +789,7 @@ fn struct_witness(fields: Vec<ir::Witness>, fb: &mut FuncBuilder, span: Span) ->
     let witness_slot = fb.instr(
         witness_type(span),
         witness_witness(),
-        ir::Value::PackStruct(Path::new(vec![], span), "Witness".into()),
+        ir::Value::PackStruct(crate::ast::std_mem_path(span), "Witness".into()),
         vec![size, max_align],
         span,
     );

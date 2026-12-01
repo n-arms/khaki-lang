@@ -1,0 +1,10 @@
+pub struct Witness {
+    size: U64
+    align: U64
+}
+
+pub builtin func transmute[t, u](x: t): u
+pub builtin func witness_of[t](x: t): Witness
+
+pub func ptr_cast[t, u](x: t*): u* = transmute(x)
+pub func size_of[t](x: t): U64 = witness_of(x).size

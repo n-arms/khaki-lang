@@ -1,7 +1,7 @@
 use crate::{
     ast::{AnyMeta, Arith, Expr, IntType, Literal, Op, Path, Prim, Span, Stmt, Type, TypeKind},
     typing::{
-        Error,
+        Error, Uses,
         env::{Global, Local, Scope},
         sub::Sub,
     },
@@ -11,6 +11,8 @@ pub fn check_expr(
     expr: &mut Expr,
     typ: &Type,
     global: &Global,
+    current: &Path,
+    uses: &Uses,
     local: &mut Local,
     scope: &Scope,
 ) -> Result<(), Error> {
@@ -22,7 +24,7 @@ pub fn check_expr(
             sub.set_generic(existential.clone(), existential_unif.clone());
             let mut inner_type = typ.children[0].clone();
             sub.typ(&mut inner_type);
-            check_expr(expr, &inner_type, global, local, scope)?;
+            check_expr(expr, &inner_type, global, current, uses, local, scope)?;
             let meta = Some(AnyMeta {
                 result: typ.clone(),
                 existential: existential_unif,
@@ -30,7 +32,7 @@ pub fn check_expr(
             *expr = Expr::Any(Box::new(expr.clone()), meta, span);
         }
         (expr, _) => {
-            infer_expr(expr, global, local, scope)?;
+            infer_expr(expr, global, current, uses, local, scope)?;
             local.unify(typ.clone(), expr.get_type(), typ.span)?;
         }
     }
@@ -40,12 +42,14 @@ pub fn check_expr(
 pub fn infer_expr(
     expr: &mut Expr,
     global: &Global,
+    current: &Path,
+    uses: &Uses,
     local: &mut Local,
     scope: &Scope,
 ) -> Result<(), Error> {
     match expr {
         Expr::Var(name, typ, span) => {
-            if let Ok(func) = global.get_func(&Path::new(vec![], *span), name) {
+            if let Some((def_path, func)) = lookup_bare_func(global, current, uses, name, *span) {
                 let result_type = if func.is_cor {
                     let generics = func
                         .generics
@@ -53,7 +57,7 @@ pub fn infer_expr(
                         .map(|generic| Type::generic(generic, *span))
                         .collect();
                     Type::cor(
-                        Path::new(vec![name.clone()], *span),
+                        def_path.with(name.clone(), *span),
                         "witness".into(),
                         generics,
                         *span,
@@ -63,18 +67,20 @@ pub fn infer_expr(
                 };
                 let func_type =
                     Type::func(func.generics.clone(), func.arg_types(), result_type, *span);
-                *expr = Expr::Func(
-                    Path::new(vec![], *span),
-                    name.clone(),
-                    Some(func_type),
-                    *span,
-                );
+                *expr = Expr::Func(def_path, name.clone(), Some(func_type), *span);
             } else {
                 *typ = Some(scope.get_var(name, *span)?.clone());
             }
         }
         Expr::Func(path, func_name, meta, span) => {
-            let func = global.get_func(path, func_name)?;
+            let (def_path, func) = if path.path.is_empty() {
+                lookup_bare_func(global, current, uses, func_name, *span)
+                    .ok_or_else(|| Error::UnknownName(func_name.clone(), *span))?
+            } else {
+                let func = lookup_func(global, current, path, func_name, *span)?.clone();
+                (path.clone(), func)
+            };
+            let path = &def_path;
             let result_type = if func.is_cor {
                 let generics = func
                     .generics
@@ -104,7 +110,7 @@ pub fn infer_expr(
         },
         Expr::Op(op, args, typ, span) => {
             for arg in args.iter_mut() {
-                infer_expr(arg, global, local, scope)?;
+                infer_expr(arg, global, current, uses, local, scope)?;
             }
             *typ = Some(match op {
                 Op::Builtin(..) => local.fresh(*span),
@@ -175,8 +181,9 @@ pub fn infer_expr(
                         *span,
                     )?;
                     if let TypeKind::Named(path, name) = &arg_type.kind
-                        && path.path.is_empty()
                         && name == "Slice"
+                        && (path.path.is_empty()
+                            || path.path == vec!["std".to_owned(), "slice".to_owned()])
                     {
                         *typ = Some(arg_type.children[0].clone());
                         return Ok(());
@@ -226,16 +233,10 @@ pub fn infer_expr(
                     *meta = Some((name, id));
                     inner_type
                 }
-                Op::WitnessOf => Type::named(
-                    Path::new(Vec::new(), *span),
-                    "Witness".into(),
-                    Vec::new(),
-                    *span,
-                ),
             });
         }
         Expr::Call(func, args, meta, span) => {
-            infer_expr(func, global, local, scope)?;
+            infer_expr(func, global, current, uses, local, scope)?;
 
             let func_type = func.get_type();
 
@@ -254,7 +255,7 @@ pub fn infer_expr(
 
             for (mut expected, arg) in func_type.children.iter().cloned().zip(args.iter_mut()) {
                 sub.typ(&mut expected);
-                check_expr(arg, &expected, global, local, scope)?;
+                check_expr(arg, &expected, global, current, uses, local, scope)?;
             }
             let mut result_type = func_type.children.last().unwrap().clone();
             sub.typ(&mut result_type);
@@ -269,28 +270,28 @@ pub fn infer_expr(
                 match stmt {
                     Stmt::Let(var, annot, expr) => {
                         if let Some(typ) = annot {
-                            check_expr(expr, typ, global, local, &inner)?;
+                            check_expr(expr, typ, global, current, uses, local, &inner)?;
                         } else {
-                            infer_expr(expr, global, local, &inner)?;
+                            infer_expr(expr, global, current, uses, local, &inner)?;
                         }
                         *annot = Some(expr.get_type());
                         inner.set_var(var.clone(), expr.get_type());
                     }
                     Stmt::Set(lval, expr) => {
-                        infer_expr(lval, global, local, &inner)?;
+                        infer_expr(lval, global, current, uses, local, &inner)?;
                         ensure_lvalue(lval, span)?;
-                        infer_expr(expr, global, local, &inner)?;
+                        infer_expr(expr, global, current, uses, local, &inner)?;
                         let expr_type = expr.get_type();
                         let span = expr_type.span;
                         local.unify(lval.get_type(), expr_type, span)?;
                     }
                     Stmt::Expr(expr) => {
-                        infer_expr(expr, global, local, &inner)?;
+                        infer_expr(expr, global, current, uses, local, &inner)?;
                     }
                 }
             }
             if let Some(result) = result {
-                infer_expr(result, global, local, &inner)?;
+                infer_expr(result, global, current, uses, local, &inner)?;
             }
             let tail = match result {
                 Some(tail) => tail.get_type(),
@@ -299,7 +300,7 @@ pub fn infer_expr(
             local.exit_block(&tail, span)?;
         }
         Expr::Field(struct_expr, field_name, typ, span) => {
-            infer_expr(struct_expr, global, local, scope)?;
+            infer_expr(struct_expr, global, current, uses, local, scope)?;
             let mut struct_type = struct_expr.get_type();
             local.apply_type(&mut struct_type);
             let TypeKind::Named(struct_path, struct_name) = &struct_type.kind else {
@@ -308,7 +309,7 @@ pub fn infer_expr(
                     *span,
                 ));
             };
-            let strukt = global.get_struct(struct_path, struct_name)?;
+            let strukt = lookup_struct(global, current, struct_path, struct_name, *span)?.clone();
             let mut generic_sub = Sub::default();
             for (name, typ) in strukt.generics.iter().zip(&struct_type.children) {
                 generic_sub.set_generic(name.clone(), typ.clone());
@@ -327,7 +328,7 @@ pub fn infer_expr(
                     return Err(Error::BadArraySize(*size, *span));
                 }
                 for elem in elems.iter_mut() {
-                    infer_expr(elem, global, local, scope)?;
+                    infer_expr(elem, global, current, uses, local, scope)?;
                 }
                 for pair in elems.windows(2) {
                     let [a, b]: &[Expr; _] = pair.try_into().unwrap();
@@ -357,6 +358,60 @@ pub fn infer_expr(
     }
 
     Ok(())
+}
+
+fn lookup_func<'g>(
+    global: &'g Global,
+    current: &Path,
+    path: &Path,
+    name: &str,
+    span: Span,
+) -> Result<&'g crate::typing::sig::FuncDef, Error> {
+    let func = global.get_func(path, name)?;
+    if path.path != current.path && !func.is_pub {
+        return Err(Error::Private(name.to_owned(), span));
+    }
+    Ok(func)
+}
+
+fn lookup_struct<'g>(
+    global: &'g Global,
+    current: &Path,
+    path: &Path,
+    name: &str,
+    span: Span,
+) -> Result<&'g crate::ast::Struct, Error> {
+    let strukt = global.get_struct(path, name)?;
+    if path.path != current.path && !strukt.is_pub {
+        return Err(Error::Private(name.to_owned(), span));
+    }
+    Ok(strukt)
+}
+
+fn lookup_bare_func(
+    global: &Global,
+    current: &Path,
+    uses: &Uses,
+    name: &str,
+    span: Span,
+) -> Option<(Path, crate::typing::sig::FuncDef)> {
+    let current_probe = Path::new(current.path.clone(), span);
+    if let Ok(func) = global.get_func(&current_probe, name) {
+        return Some((current_probe, func.clone()));
+    }
+    if let Some((module, item)) = uses.get(name)
+        && let Ok(func) = global.get_func(&Path::new(module.clone(), span), item)
+        && (module == &current.path || func.is_pub)
+    {
+        return Some((Path::new(module.clone(), span), func.clone()));
+    }
+    let root = Path::new(vec![], span);
+    if let Ok(func) = global.get_func(&root, name)
+        && (current.path.is_empty() || func.is_pub)
+    {
+        return Some((root, func.clone()));
+    }
+    None
 }
 
 fn ensure_lvalue(lvalue: &Expr, set_span: Span) -> Result<(), Error> {

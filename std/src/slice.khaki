@@ -1,0 +1,4 @@
+pub struct Slice[t] {
+    ptr: t*
+    length: U64
+}

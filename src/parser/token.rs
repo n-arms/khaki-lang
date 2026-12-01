@@ -65,6 +65,12 @@ pub enum TokenKind {
     Any,
     #[token("open")]
     Open,
+    #[token("use")]
+    Use,
+    #[token("pub")]
+    Pub,
+    #[token("builtin")]
+    Builtin,
     #[token("&")]
     Ampersand,
     #[token("*")]
@@ -136,6 +142,9 @@ impl fmt::Display for TokenKind {
             TokenKind::Yield => write!(f, "yield"),
             TokenKind::Any => write!(f, "any"),
             TokenKind::Open => write!(f, "open"),
+            TokenKind::Use => write!(f, "use"),
+            TokenKind::Pub => write!(f, "pub"),
+            TokenKind::Builtin => write!(f, "builtin"),
             TokenKind::Ampersand => write!(f, "&"),
             TokenKind::Star => write!(f, "*"),
             TokenKind::Plus => write!(f, "+"),

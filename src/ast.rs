@@ -54,6 +54,9 @@ impl Hash for Path {
 pub struct Module {
     pub structs: HashMap<String, Struct>,
     pub funcs: HashMap<String, Func>,
+    // Wired in module resolution PR.
+    #[allow(dead_code)]
+    pub uses: Vec<Path>,
 }
 
 #[derive(Clone, Debug)]
@@ -62,6 +65,9 @@ pub struct Struct {
     pub generics: Vec<String>,
     pub fields: OrdMap<String, Type>,
     pub span: Span,
+    // Wired in module resolution PR.
+    #[allow(dead_code)]
+    pub is_pub: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -71,11 +77,24 @@ pub struct Func {
     pub args: Vec<(String, Type)>,
     pub result: Type,
     pub is_cor: bool,
-    pub body: Expr,
+    // Wired in module resolution PR.
+    #[allow(dead_code)]
+    pub is_pub: bool,
+    #[allow(dead_code)]
+    pub is_builtin: bool,
+    pub body: Option<Expr>,
 }
 
 pub fn constructor_name(strukt: &str) -> String {
     strukt.to_owned()
+}
+
+pub fn std_slice_path(span: Span) -> Path {
+    Path::new(vec!["std".into(), "slice".into()], span)
+}
+
+pub fn std_mem_path(span: Span) -> Path {
+    Path::new(vec!["std".into(), "mem".into()], span)
 }
 
 #[derive(Clone)]
@@ -254,7 +273,7 @@ impl Type {
     }
 
     pub fn slice(typ: Type, span: Span) -> Self {
-        Self::named(Path::new(vec![], span), "Slice".into(), vec![typ], span)
+        Self::named(std_slice_path(span), "Slice".into(), vec![typ], span)
     }
 
     pub fn func(generics: Vec<String>, args: Vec<Type>, result: Type, span: Span) -> Type {
@@ -326,7 +345,6 @@ pub enum Op {
     If,
     While,
     Constructor(String),
-    WitnessOf,
     // (Slice[t], Int) -> t
     SliceIndex,
     Open(Option<(String, usize)>),
