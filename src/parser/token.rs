@@ -62,6 +62,8 @@ pub enum TokenKind {
     Bang,
     #[token("yield")]
     Yield,
+    #[token("return")]
+    Return,
     #[token("any")]
     Any,
     #[token("open")]
@@ -143,6 +145,7 @@ impl fmt::Display for TokenKind {
             TokenKind::False => write!(f, "False"),
             TokenKind::Bang => write!(f, "!"),
             TokenKind::Yield => write!(f, "yield"),
+            TokenKind::Return => write!(f, "return"),
             TokenKind::Any => write!(f, "any"),
             TokenKind::Open => write!(f, "open"),
             TokenKind::Use => write!(f, "use"),

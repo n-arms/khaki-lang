@@ -342,6 +342,7 @@ fn module<'a, I: Input<'a, Token = TokenKind, Span = SimpleSpan>>(
                 just(TokenKind::Yield),
                 just(TokenKind::Name),
                 just(TokenKind::UpperName),
+                just(TokenKind::Return),
                 just(TokenKind::LeftParen),
                 just(TokenKind::LeftBrace),
                 just(TokenKind::If),
@@ -358,6 +359,9 @@ fn module<'a, I: Input<'a, Token = TokenKind, Span = SimpleSpan>>(
             base.pratt((
                 prefix(101, just(TokenKind::Open), move |_, inner, e| {
                     Expr::Op(Op::Open(None), vec![inner], None, get_span(e, file_id))
+                }),
+                prefix(5, just(TokenKind::Return), move |_, inner, e| {
+                    Expr::Op(Op::Return, vec![inner], None, get_span(e, file_id))
                 }),
                 prefix(
                     94,

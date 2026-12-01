@@ -150,6 +150,13 @@ pub fn infer_expr(
                     }
                     Type::unit(*span)
                 }
+                Op::Return => {
+                    // The value must match the enclosing function; the
+                    // return itself gets a fresh type so branches unify.
+                    let expected = local.return_type();
+                    local.unify(expected, args[0].get_type(), *span)?;
+                    local.fresh(*span)
+                }
                 Op::Ref => {
                     ensure_lvalue(&args[0], *span)?;
                     Type::ptr(args[0].get_type(), *span)
@@ -270,6 +277,14 @@ pub fn infer_expr(
         }
         Expr::Block(stmts, result, span) => {
             let span = *span;
+            // A trailing `return x;` is the block's tail, so the block
+            // takes the return's type instead of Unit.
+            if result.is_none()
+                && matches!(stmts.last(), Some(Stmt::Expr(expr)) if is_return(expr))
+                && let Some(Stmt::Expr(expr)) = stmts.pop()
+            {
+                *result = Some(Box::new(expr));
+            }
             local.enter_block();
             let mut inner = scope.clone();
             for stmt in stmts {
@@ -293,6 +308,12 @@ pub fn infer_expr(
                     }
                     Stmt::Expr(expr) => {
                         infer_expr(expr, global, current, uses, local, &inner)?;
+                        // A discarded return value is Unit; branch tails
+                        // keep the fresh type so they unify with siblings.
+                        if is_return(expr) {
+                            let span = expr.span();
+                            local.unify(Type::unit(span), expr.get_type(), span)?;
+                        }
                     }
                 }
             }
@@ -418,6 +439,10 @@ fn lookup_bare_func(
         return Some((root, func.clone()));
     }
     None
+}
+
+fn is_return(expr: &Expr) -> bool {
+    matches!(expr, Expr::Op(Op::Return, ..))
 }
 
 fn ensure_lvalue(lvalue: &Expr, set_span: Span) -> Result<(), Error> {

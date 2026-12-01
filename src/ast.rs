@@ -340,6 +340,7 @@ pub enum Op {
     Logic(Logic),
     Await,
     Yield,
+    Return,
     Ref,
     Deref,
     If,

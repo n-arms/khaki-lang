@@ -270,6 +270,24 @@ mod tests {
     }
 
     #[test]
+    fn early_return() {
+        assert_eq!(
+            compile_and_run(
+                "early_return",
+                r#"
+                func early(x: I32): I32 = {
+                    if x == 0 { return 1 } else {};
+                    x + 1
+                }
+                func main(): I32 = early(0) + early(5)
+            "#,
+                Config::default()
+            ),
+            7
+        )
+    }
+
+    #[test]
     fn remainder_mixed_signs() {
         assert_eq!(
             compile_and_run(

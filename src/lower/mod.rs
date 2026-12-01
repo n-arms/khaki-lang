@@ -282,6 +282,14 @@ fn lower_expr(expr: &ast::Expr, fb: &mut FuncBuilder, env: &mut Env, global: &Gl
                         *span,
                     )
                 }
+                ast::Op::Return => {
+                    // Unwind to the function end; following code lowers
+                    // into a dead block that never gets a predecessor.
+                    fb.end_block(ir::End::Return(arg_vals[0].clone(), *span));
+                    let dead = fb.create_block();
+                    fb.start_block(dead);
+                    fb.instr(result, result_witness, ir::Value::Undefined, vec![], *span)
+                }
                 ast::Op::Constructor(..) => {
                     let TypeKind::Named(path, struct_name) = result.kind.clone() else {
                         unreachable!();

@@ -224,7 +224,7 @@ fn type_function(
     if let Some(body) = &mut func.body {
         resolve_expr_types(global, current, uses, body);
     }
-    let mut local = Local::new(func.is_cor);
+    let mut local = Local::new(func.is_cor, func.result.clone());
     let mut scope = Scope::default();
 
     for (name, typ) in &func.args {
