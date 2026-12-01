@@ -515,7 +515,13 @@ fn emit_instr(instr: &Instr, text: &mut Text, vals: &mut LlvmVals, declared: &mu
                         }
                     }
                     Arith::ShiftLeft => "shl",
-                    Arith::ShiftRight => "lshr",
+                    Arith::ShiftRight => {
+                        if IntType::from_type(&instr.args[0].1).unwrap().is_signed() {
+                            "ashr"
+                        } else {
+                            "lshr"
+                        }
+                    }
                     Arith::BitAnd => "and",
                     Arith::BitOr => "or",
                     Arith::BitNot => "xor",

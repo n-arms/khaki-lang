@@ -289,6 +289,23 @@ mod tests {
     }
 
     #[test]
+    fn signed_shift_right() {
+        assert_eq!(
+            compile_and_run(
+                "signed_shift_right",
+                r#"
+                func main(): I32 = {
+                    let x = -8 >> 1;
+                    if x == -4 { 1 } else { 0 }
+                }
+            "#,
+                Config::default()
+            ),
+            1
+        )
+    }
+
+    #[test]
     fn bit_not() {
         assert_eq!(
             compile_and_run("bit_not", "func main(): I32 = ~(~5)", Config::default()),
