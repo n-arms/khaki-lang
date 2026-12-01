@@ -594,6 +594,89 @@ mod tests {
     }
 
     #[test]
+    fn existential_nested_use() {
+        assert_eq!(
+            compile_and_run(
+                "existential_nested",
+                r#"
+                struct Task[t] {
+                    state: t*
+                    op: func(t): Unit
+                }
+
+                func run_task(task: any[t] Task[t]): Unit = {
+                    let inner = open task;
+                    {
+                        (inner.op)(inner.state*)
+                    }
+                }
+
+                func set_7(x: I32*): Unit = {
+                    set x* = 7;
+                }
+
+                func main(): I32 = {
+                    let s = 0;
+                    let s_p = s&;
+                    let task = Task(s_p&, set_7);
+                    run_task(task);
+                    s
+                }
+                "#,
+                Config::default()
+            ),
+            7
+        )
+    }
+
+    #[test]
+    fn existential_escape_result() {
+        assert!(
+            crate::compile_and_run(
+                "existential_leak_result",
+                r#"
+                struct Task[t] {
+                    state: t*
+                    op: func(t): Unit
+                }
+                func bad(task: any[t] Task[t]): Unit = {
+                    let inner = open task;
+                    inner.state*
+                }
+                func main(): I32 = 0
+                "#,
+                Config::default()
+            )
+            .is_none()
+        )
+    }
+
+    #[test]
+    fn existential_escape_outer_unif() {
+        assert!(
+            crate::compile_and_run(
+                "existential_leak_unif",
+                r#"
+                struct Task[t] {
+                    state: t*
+                    op: func(t): Unit
+                }
+                func bad(task: any[t] Task[t]): Unit = {
+                    let outer = [1] {};
+                    {
+                        let inner = open task;
+                        set outer[0] = inner.state*
+                    }
+                }
+                func main(): I32 = 0
+                "#,
+                Config::default()
+            )
+            .is_none()
+        )
+    }
+
+    #[test]
     fn field_through_generic_call() {
         assert_eq!(
             compile_and_run(

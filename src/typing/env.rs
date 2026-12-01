@@ -54,16 +54,21 @@ pub struct Local {
     unifs: HashSet<usize>,
     ints: Vec<(Type, Span)>,
     is_cor: bool,
+    block_marks: Vec<usize>,
+    opened: Vec<(String, usize)>,
 }
 
 impl Local {
     pub fn new(is_cor: bool) -> Self {
         Self {
-            next_unif: 0,
+            // Id 0 is reserved for generic binders, so open-skolems never collide with them.
+            next_unif: 1,
             sub: Sub::default(),
             unifs: HashSet::new(),
             ints: Vec::new(),
             is_cor,
+            block_marks: Vec::new(),
+            opened: Vec::new(),
         }
     }
 
@@ -78,10 +83,54 @@ impl Local {
         }
     }
 
-    pub fn skolem(&mut self, name: impl Into<String>, span: Span) -> Type {
+    // Open an existential: mint a skolem and remember it for the escape check.
+    pub fn open(&mut self, name: impl Into<String>, span: Span) -> Type {
+        let name = name.into();
         let id = self.next_unif;
         self.next_unif += 1;
+        self.opened.push((name.clone(), id));
         Type::skolem(name, id, span)
+    }
+
+    pub fn enter_block(&mut self) {
+        self.block_marks.push(self.next_unif);
+    }
+
+    // Reject skolems opened in this block (or below) that reach the
+    // result type or an outer unification variable.
+    pub fn exit_block(&mut self, result: &Type, span: Span) -> Result<(), Error> {
+        let mark = self.block_marks.pop().expect("unbalanced block");
+        let mut resolved = result.clone();
+        self.apply_type(&mut resolved);
+        if let Some(offender) = Self::find_opened(&resolved, &self.opened, mark) {
+            return Err(Error::CantUnifyAcrossOpen(offender, span));
+        }
+        let outer: Vec<Type> = self
+            .sub
+            .unifs
+            .iter()
+            .filter(|(unif, _)| **unif < mark)
+            .map(|(_, typ)| typ.clone())
+            .collect();
+        for mut typ in outer {
+            self.apply_type(&mut typ);
+            if let Some(offender) = Self::find_opened(&typ, &self.opened, mark) {
+                return Err(Error::CantUnifyAcrossOpen(offender, span));
+            }
+        }
+        Ok(())
+    }
+
+    fn find_opened(typ: &Type, opened: &[(String, usize)], mark: usize) -> Option<Type> {
+        if let TypeKind::Generic(name, id) = &typ.kind
+            && *id >= mark
+            && opened.iter().any(|(n, i)| n == name && i == id)
+        {
+            return Some(typ.clone());
+        }
+        typ.children
+            .iter()
+            .find_map(|child| Self::find_opened(child, opened, mark))
     }
 
     pub fn unify(&mut self, mut a: Type, mut b: Type, span: Span) -> Result<(), Error> {
