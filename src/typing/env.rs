@@ -55,12 +55,13 @@ pub struct Local {
     ints: Vec<(Type, Span)>,
     int_or_bools: Vec<(Type, Span)>,
     is_cor: bool,
+    return_type: Type,
     block_marks: Vec<usize>,
     opened: Vec<(String, usize)>,
 }
 
 impl Local {
-    pub fn new(is_cor: bool) -> Self {
+    pub fn new(is_cor: bool, return_type: Type) -> Self {
         Self {
             // Id 0 is reserved for generic binders, so open-skolems never collide with them.
             next_unif: 1,
@@ -69,6 +70,7 @@ impl Local {
             ints: Vec::new(),
             int_or_bools: Vec::new(),
             is_cor,
+            return_type,
             block_marks: Vec::new(),
             opened: Vec::new(),
         }
@@ -198,6 +200,10 @@ impl Local {
 
     pub fn is_cor(&self) -> bool {
         self.is_cor
+    }
+
+    pub fn return_type(&self) -> Type {
+        self.return_type.clone()
     }
 
     pub fn unify_int(&mut self, typ: Type, span: Span) {
