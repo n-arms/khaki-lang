@@ -81,6 +81,8 @@ pub enum TokenKind {
     Dash,
     #[token("/")]
     Slash,
+    #[token("%")]
+    Percent,
     #[token("<<")]
     ShiftLeft,
     #[token(">>")]
@@ -150,6 +152,7 @@ impl fmt::Display for TokenKind {
             TokenKind::Plus => write!(f, "+"),
             TokenKind::Dash => write!(f, "-"),
             TokenKind::Slash => write!(f, "/"),
+            TokenKind::Percent => write!(f, "%"),
             TokenKind::ShiftLeft => write!(f, "<<"),
             TokenKind::ShiftRight => write!(f, ">>"),
             TokenKind::BitOr => write!(f, "|"),
