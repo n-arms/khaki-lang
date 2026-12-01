@@ -395,9 +395,8 @@ fn module<'a, I: Input<'a, Token = TokenKind, Span = SimpleSpan>>(
                 infix(
                     left(94),
                     choice((
-                        just(TokenKind::Star).and_is(
-                            just(TokenKind::Star).then(atom_start.clone()),
-                        ),
+                        just(TokenKind::Star)
+                            .and_is(just(TokenKind::Star).then(atom_start.clone())),
                         just(TokenKind::Slash),
                         just(TokenKind::Percent),
                     )),
@@ -408,12 +407,7 @@ fn module<'a, I: Input<'a, Token = TokenKind, Span = SimpleSpan>>(
                             TokenKind::Percent => Arith::Urem,
                             _ => unreachable!(),
                         };
-                        Expr::Op(
-                            Op::Arith(arith),
-                            vec![lhs, rhs],
-                            None,
-                            get_span(e, file_id),
-                        )
+                        Expr::Op(Op::Arith(arith), vec![lhs, rhs], None, get_span(e, file_id))
                     },
                 ),
                 infix(left(93), just(TokenKind::Plus), move |lhs, _, rhs, e| {
