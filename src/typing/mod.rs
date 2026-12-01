@@ -33,6 +33,7 @@ pub enum Error {
     CantUnifyAcrossOpen(Type, Span),
     BadOpen(Expr, Span),
     Private(String, Span),
+    BadBuiltin(Span),
 }
 
 impl Error {
@@ -50,13 +51,24 @@ impl Error {
             | Error::UnconstrainedType(span)
             | Error::CantUnifyAcrossOpen(_, span)
             | Error::BadOpen(_, span)
-            | Error::Private(_, span) => *span,
+            | Error::Private(_, span)
+            | Error::BadBuiltin(span) => *span,
             Error::UnknownPath(path) => path.span,
         }
     }
 }
 
 pub fn type_program(modules: &mut HashMap<Vec<String>, Module>) -> Result<Global, Vec<Error>> {
+    let raw_sigs = modules
+        .iter()
+        .map(|(path, module)| (path.clone(), build_sig(module)))
+        .collect();
+    let raw_env = Global::new(raw_sigs);
+    for (path, module) in modules.iter_mut() {
+        let current = Path::new(path.clone(), Span::new(0, 0, 0));
+        let uses = build_uses(&module.uses);
+        resolve_module(&raw_env, &current, &uses, module);
+    }
     let sigs = modules
         .iter()
         .map(|(path, module)| (path.clone(), build_sig(module)))
@@ -128,6 +140,23 @@ fn resolve_type(global: &Global, current: &Path, uses: &Uses, typ: &mut Type) {
     }
 }
 
+fn resolve_module(global: &Global, current: &Path, uses: &Uses, module: &mut Module) {
+    for strukt in module.structs.values_mut() {
+        for field in strukt.fields.values_mut() {
+            resolve_type(global, current, uses, field);
+        }
+    }
+    for func in module.funcs.values_mut() {
+        for (_, typ) in &mut func.args {
+            resolve_type(global, current, uses, typ);
+        }
+        resolve_type(global, current, uses, &mut func.result);
+        if let Some(body) = &mut func.body {
+            resolve_expr_types(global, current, uses, body);
+        }
+    }
+}
+
 fn resolve_expr_types(global: &Global, current: &Path, uses: &Uses, expr: &mut Expr) {
     match expr {
         Expr::Var(..) | Expr::Literal(..) => {}
@@ -185,6 +214,9 @@ fn type_function(
     func: &mut Func,
     global: &Global,
 ) -> Result<(), Error> {
+    if func.is_builtin && (func.is_cor || func.body.is_some()) {
+        return Err(Error::BadBuiltin(func.result.span));
+    }
     for (_, typ) in &mut func.args {
         resolve_type(global, current, uses, typ);
     }
@@ -240,6 +272,7 @@ impl Display for Error {
             Error::CantUnifyAcrossOpen(typ, _) => write!(f, "Cannot unify across open type {typ}"),
             Error::BadOpen(..) => write!(f, "Cannot open expression"),
             Error::Private(name, _) => write!(f, "{name} is private"),
+            Error::BadBuiltin(_) => write!(f, "builtin func must have no body"),
         }
     }
 }

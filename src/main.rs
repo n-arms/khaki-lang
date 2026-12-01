@@ -1,7 +1,7 @@
 use std::{collections::HashMap, fs, process::Command};
 
 use crate::{
-    ast::{Expr, Func, IntType, Op, Path, Span, Struct, Type},
+    ast::{Module, Path, Span},
     derive::{derive_constructors, derive_cor_structs},
     emit::{emit_module, emit_prelude},
     errors::print_errors,
@@ -31,6 +31,23 @@ struct Config {
     lower: bool,
     /// Emit the input as LLVM IR
     emit: bool,
+}
+
+const STD_SLICE_SRC: &str = include_str!("../std/src/slice.khaki");
+const STD_MEM_SRC: &str = include_str!("../std/src/mem.khaki");
+
+fn load_std_into(sources: &mut Vec<String>, map: &mut HashMap<Vec<String>, Module>) {
+    for (path, text) in [
+        (vec!["std".to_owned(), "slice".to_owned()], STD_SLICE_SRC),
+        (vec!["std".to_owned(), "mem".to_owned()], STD_MEM_SRC),
+    ] {
+        let file_id = sources.len();
+        sources.push(text.to_owned());
+        let tokens = scan_program(text).expect("std source scans");
+        let parsed = parse_program(text, &tokens, file_id);
+        assert!(!parsed.has_errors(), "std source parses");
+        map.insert(path, parsed.unwrap());
+    }
 }
 
 fn compile_and_run(name: &str, source: &str, config: Config) -> Option<i32> {
@@ -67,7 +84,7 @@ fn compile_and_run(name: &str, source: &str, config: Config) -> Option<i32> {
         );
         return None;
     }
-    let mut module = parse_result.unwrap();
+    let module = parse_result.unwrap();
 
     if config.parse {
         dbg!(module);
@@ -75,83 +92,9 @@ fn compile_and_run(name: &str, source: &str, config: Config) -> Option<i32> {
     }
 
     let span = Span::new(file_id, 0, 0);
-
-    module.structs.insert(
-        "Slice".into(),
-        Struct {
-            name: "Slice".into(),
-            span,
-            generics: vec!["t".into()],
-            fields: [
-                ("ptr".into(), Type::ptr(Type::generic("t", span), span)),
-                ("length".into(), Type::int(IntType::usize(), span)),
-            ]
-            .into_iter()
-            .collect(),
-            is_pub: true,
-        },
-    );
-
-    module.structs.insert(
-        "Witness".into(),
-        Struct {
-            name: "Witness".into(),
-            span,
-            generics: vec![],
-            fields: [
-                ("size".into(), Type::int(IntType::usize(), span)),
-                ("align".into(), Type::int(IntType::usize(), span)),
-            ]
-            .into_iter()
-            .collect(),
-            is_pub: true,
-        },
-    );
-
-    module.funcs.insert(
-        "ptr_cast".into(),
-        Func {
-            name: "ptr_cast".into(),
-            generics: vec!["t".into(), "u".into()],
-            args: vec![("x".into(), Type::ptr(Type::generic("t", span), span))],
-            result: Type::ptr(Type::generic("u", span), span),
-            is_cor: false,
-            is_pub: true,
-            is_builtin: false,
-            body: Some(Expr::Op(
-                Op::Builtin("transmute".into()),
-                vec![Expr::Var("x".into(), None, span)],
-                None,
-                span,
-            )),
-        },
-    );
-
-    module.funcs.insert(
-        "size_of".into(),
-        Func {
-            name: "size_of".into(),
-            generics: vec!["t".into()],
-            args: vec![("x".into(), Type::generic("t", span))],
-            result: Type::int(IntType::usize(), span),
-            is_cor: false,
-            is_pub: true,
-            is_builtin: false,
-            body: Some(Expr::Field(
-                Box::new(Expr::Op(
-                    Op::WitnessOf,
-                    vec![Expr::Var("x".into(), None, span)],
-                    None,
-                    span,
-                )),
-                "size".into(),
-                None,
-                span,
-            )),
-        },
-    );
-
+    let mut sources = vec![source.to_owned()];
     let mut module_map = HashMap::from([(vec![], module)]);
+    load_std_into(&mut sources, &mut module_map);
     for (path, module) in module_map.iter_mut() {
         derive_constructors(Path::new(path.clone(), span), module);
     }
@@ -161,7 +104,7 @@ fn compile_and_run(name: &str, source: &str, config: Config) -> Option<i32> {
         Ok(type_result) => type_result,
         Err(errors) => {
             print_errors(
-                &[source.to_owned()],
+                &sources,
                 errors.iter().map(|e| (e.to_string(), e.span())).collect(),
             );
             return None;
@@ -242,86 +185,15 @@ mod tests {
     fn compile_and_run_modules(name: &str, sources: Vec<(Vec<String>, &str)>) -> Option<i32> {
         let mut module_map: std::collections::HashMap<Vec<String>, crate::ast::Module> =
             std::collections::HashMap::new();
+        let mut texts: Vec<String> = Vec::new();
         for (i, (path, source)) in sources.iter().enumerate() {
             let tokens = scan_program(source).unwrap();
             let module = parse_program(source, &tokens, i).unwrap();
             module_map.insert(path.clone(), module);
+            texts.push(source.to_string());
         }
+        crate::load_std_into(&mut texts, &mut module_map);
         let span = Span::new(0, 0, 0);
-        {
-            let module = module_map.get_mut(&vec![]).unwrap();
-            module.structs.insert(
-                "Slice".into(),
-                Struct {
-                    name: "Slice".into(),
-                    span,
-                    generics: vec!["t".into()],
-                    fields: [
-                        ("ptr".into(), Type::ptr(Type::generic("t", span), span)),
-                        ("length".into(), Type::int(IntType::usize(), span)),
-                    ]
-                    .into_iter()
-                    .collect(),
-                    is_pub: true,
-                },
-            );
-            module.structs.insert(
-                "Witness".into(),
-                Struct {
-                    name: "Witness".into(),
-                    span,
-                    generics: vec![],
-                    fields: [
-                        ("size".into(), Type::int(IntType::usize(), span)),
-                        ("align".into(), Type::int(IntType::usize(), span)),
-                    ]
-                    .into_iter()
-                    .collect(),
-                    is_pub: true,
-                },
-            );
-            module.funcs.insert(
-                "ptr_cast".into(),
-                Func {
-                    name: "ptr_cast".into(),
-                    generics: vec!["t".into(), "u".into()],
-                    args: vec![("x".into(), Type::ptr(Type::generic("t", span), span))],
-                    result: Type::ptr(Type::generic("u", span), span),
-                    is_cor: false,
-                    is_pub: true,
-                    is_builtin: false,
-                    body: Some(Expr::Op(
-                        Op::Builtin("transmute".into()),
-                        vec![Expr::Var("x".into(), None, span)],
-                        None,
-                        span,
-                    )),
-                },
-            );
-            module.funcs.insert(
-                "size_of".into(),
-                Func {
-                    name: "size_of".into(),
-                    generics: vec!["t".into()],
-                    args: vec![("x".into(), Type::generic("t", span))],
-                    result: Type::int(IntType::usize(), span),
-                    is_cor: false,
-                    is_pub: true,
-                    is_builtin: false,
-                    body: Some(Expr::Field(
-                        Box::new(Expr::Op(
-                            Op::WitnessOf,
-                            vec![Expr::Var("x".into(), None, span)],
-                            None,
-                            span,
-                        )),
-                        "size".into(),
-                        None,
-                        span,
-                    )),
-                },
-            );
-        }
         for (path, module) in module_map.iter_mut() {
             derive_constructors(Path::new(path.clone(), span), module);
         }
@@ -596,6 +468,8 @@ mod tests {
             compile_and_run(
                 "transmute",
                 r#"
+                use std::slice::Slice;
+                use std::mem::ptr_cast;
                 func main(): I8 = {
                     let x: U64 = 16909060;
                     let slice = Slice(ptr_cast(x&), 4);
@@ -614,6 +488,7 @@ mod tests {
             compile_and_run(
                 "dynamic_rtti",
                 r#"
+                use std::mem::size_of;
                 struct Box[t] { inner: t }
                 func main(): U64 = {
                     let b = Box(5);
@@ -651,6 +526,9 @@ mod tests {
             compile_and_run(
                 "arena",
                 r#"
+                use std::slice::Slice;
+                use std::mem::size_of;
+                use std::mem::ptr_cast;
                 struct Pair[a, b] {
                     left: a
                     right: b
@@ -848,7 +726,7 @@ mod tests {
         assert!(
             crate::compile_and_run(
                 "empty_array_elem",
-                "func main(): U64 = size_of([5] {})",
+                "use std::mem::size_of; func main(): U64 = size_of([5] {})",
                 Config::default()
             )
             .is_none()
@@ -861,6 +739,8 @@ mod tests {
             crate::compile_and_run(
                 "ptr_cast_target",
                 r#"
+                use std::mem::size_of;
+                use std::mem::ptr_cast;
                 func main(): U64 = {
                     let x = 0;
                     size_of(ptr_cast(x&)*)
@@ -870,6 +750,38 @@ mod tests {
             )
             .is_none()
         )
+    }
+
+    #[test]
+    fn builtin_rejects_body_and_cor() {
+        assert!(
+            compile_and_run_modules(
+                "builtin_body",
+                vec![(vec![], "builtin func f(): I32 = 3\nfunc main(): I32 = 0")],
+            )
+            .is_none()
+        );
+        assert!(
+            compile_and_run_modules(
+                "builtin_cor",
+                vec![(vec![], "builtin cor f(): I32\nfunc main(): I32 = 0")],
+            )
+            .is_none()
+        );
+    }
+
+    #[test]
+    fn std_contents() {
+        let mut texts = Vec::new();
+        let mut map = std::collections::HashMap::new();
+        crate::load_std_into(&mut texts, &mut map);
+        assert!(map[&vec!["std".to_owned(), "slice".to_owned()]].structs["Slice"].is_pub);
+        let mem = &map[&vec!["std".to_owned(), "mem".to_owned()]];
+        assert!(mem.structs["Witness"].is_pub);
+        assert!(mem.funcs["transmute"].is_builtin);
+        assert!(mem.funcs["witness_of"].is_builtin);
+        assert!(!mem.funcs["size_of"].is_builtin);
+        assert!(!mem.funcs["ptr_cast"].is_builtin);
     }
 
     #[test]

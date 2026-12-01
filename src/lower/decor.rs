@@ -506,7 +506,7 @@ fn pack_witness(fb: &mut FuncBuilder, witness: Witness, span: Span) -> Slot {
             fb.instr(
                 witness_type(span),
                 witness_witness(),
-                Value::PackStruct(Path::new(vec![], span), "Witness".into()),
+                Value::PackStruct(crate::ast::std_mem_path(span), "Witness".into()),
                 vec![size_val, align_val],
                 span,
             )

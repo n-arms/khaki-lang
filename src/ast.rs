@@ -89,6 +89,14 @@ pub fn constructor_name(strukt: &str) -> String {
     strukt.to_owned()
 }
 
+pub fn std_slice_path(span: Span) -> Path {
+    Path::new(vec!["std".into(), "slice".into()], span)
+}
+
+pub fn std_mem_path(span: Span) -> Path {
+    Path::new(vec!["std".into(), "mem".into()], span)
+}
+
 #[derive(Clone)]
 pub struct Type {
     pub kind: TypeKind,
@@ -265,7 +273,7 @@ impl Type {
     }
 
     pub fn slice(typ: Type, span: Span) -> Self {
-        Self::named(Path::new(vec![], span), "Slice".into(), vec![typ], span)
+        Self::named(std_slice_path(span), "Slice".into(), vec![typ], span)
     }
 
     pub fn func(generics: Vec<String>, args: Vec<Type>, result: Type, span: Span) -> Type {
@@ -337,7 +345,6 @@ pub enum Op {
     If,
     While,
     Constructor(String),
-    WitnessOf,
     // (Slice[t], Int) -> t
     SliceIndex,
     Open(Option<(String, usize)>),

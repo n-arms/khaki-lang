@@ -181,8 +181,9 @@ pub fn infer_expr(
                         *span,
                     )?;
                     if let TypeKind::Named(path, name) = &arg_type.kind
-                        && path.path.is_empty()
                         && name == "Slice"
+                        && (path.path.is_empty()
+                            || path.path == vec!["std".to_owned(), "slice".to_owned()])
                     {
                         *typ = Some(arg_type.children[0].clone());
                         return Ok(());
@@ -232,12 +233,6 @@ pub fn infer_expr(
                     *meta = Some((name, id));
                     inner_type
                 }
-                Op::WitnessOf => Type::named(
-                    Path::new(Vec::new(), *span),
-                    "Witness".into(),
-                    Vec::new(),
-                    *span,
-                ),
             });
         }
         Expr::Call(func, args, meta, span) => {
