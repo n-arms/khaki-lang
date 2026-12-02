@@ -5,8 +5,8 @@ use std::{
 };
 
 use crate::{
-    ast::Module,
-    parser::{parse_program, scan_program},
+    ast::{Module, Span},
+    parser::{BadToken, parse_diagnostics, parse_program, scan_program},
 };
 
 pub struct Manifest {
@@ -102,7 +102,59 @@ pub struct Loaded {
     pub modules: HashMap<Vec<String>, Module>,
 }
 
-pub fn load_closure(root: &FsPath) -> Result<Loaded, String> {
+#[derive(Debug)]
+pub enum LoadError {
+    Fatal(String),
+    Parse {
+        file: PathBuf,
+        sources: Vec<String>,
+        errors: Vec<(String, Span)>,
+    },
+}
+
+impl From<String> for LoadError {
+    fn from(message: String) -> Self {
+        LoadError::Fatal(message)
+    }
+}
+
+fn parse_source(
+    file: &FsPath,
+    text: String,
+    sources: &mut Vec<String>,
+) -> Result<Module, LoadError> {
+    let tokens = match scan_program(&text) {
+        Ok(tokens) => tokens,
+        Err(BadToken(range)) => {
+            let file_id = sources.len();
+            sources.push(text);
+            return Err(LoadError::Parse {
+                file: file.to_path_buf(),
+                sources: std::mem::take(sources),
+                errors: vec![(
+                    "bad token".to_string(),
+                    Span::new(file_id, range.start, range.end),
+                )],
+            });
+        }
+    };
+    let parsed = parse_program(&text, &tokens, sources.len());
+    if parsed.has_errors() {
+        let file_id = sources.len();
+        let errors = parse_diagnostics(file_id, parsed.errors());
+        sources.push(text);
+        return Err(LoadError::Parse {
+            file: file.to_path_buf(),
+            sources: std::mem::take(sources),
+            errors,
+        });
+    }
+    let module = parsed.unwrap();
+    sources.push(text);
+    Ok(module)
+}
+
+pub fn load_closure(root: &FsPath) -> Result<Loaded, LoadError> {
     let mut queue = VecDeque::from([root.to_owned()]);
     let mut seen: HashSet<PathBuf> = HashSet::new();
     let mut sources = Vec::new();
@@ -129,19 +181,11 @@ pub fn load_closure(root: &FsPath) -> Result<Loaded, String> {
             let path = module_path(&manifest.name, &src_root, &file)
                 .map_err(|e| format!("{}: {e}", file.display()))?;
             if modules.contains_key(&path) {
-                return Err(format!("duplicate module {}", path.join("::")));
+                return Err(format!("duplicate module {}", path.join("::")).into());
             }
             let text = fs::read_to_string(&file).map_err(|e| format!("{}: {e}", file.display()))?;
-            let tokens =
-                scan_program(&text).map_err(|_| format!("{}: bad token", file.display()))?;
-            let parsed = parse_program(&text, &tokens, sources.len());
-            if parsed.has_errors() {
-                return Err(format!("{}: parse error", file.display()));
-            }
-            let module = parsed.unwrap();
-            sources.push(text);
+            let module = parse_source(&file, text, &mut sources)?;
             modules.insert(path, (module, sources.len() - 1));
-            let _ = &sources;
         }
     }
     Ok(Loaded {
@@ -169,22 +213,16 @@ pub fn module_path_for_file(file: &FsPath) -> Result<Vec<String>, String> {
     Ok(vec![stem])
 }
 
-pub fn load_files(files: &[PathBuf]) -> Result<Loaded, String> {
+pub fn load_files(files: &[PathBuf]) -> Result<Loaded, LoadError> {
     let mut sources = Vec::new();
     let mut modules: HashMap<Vec<String>, Module> = HashMap::new();
     for file in files {
         let path = module_path_for_file(file).map_err(|e| format!("{}: {e}", file.display()))?;
         if modules.contains_key(&path) {
-            return Err(format!("duplicate module {}", path.join("::")));
+            return Err(format!("duplicate module {}", path.join("::")).into());
         }
         let text = fs::read_to_string(file).map_err(|e| format!("{}: {e}", file.display()))?;
-        let tokens = scan_program(&text).map_err(|_| format!("{}: bad token", file.display()))?;
-        let parsed = parse_program(&text, &tokens, sources.len());
-        if parsed.has_errors() {
-            return Err(format!("{}: parse error", file.display()));
-        }
-        let module = parsed.unwrap();
-        sources.push(text);
+        let module = parse_source(file, text, &mut sources)?;
         modules.insert(path, module);
     }
     Ok(Loaded { sources, modules })
@@ -346,6 +384,24 @@ mod tests {
             fs::write(d.join("foo.khaki"), "pub func foo(): I32 = 1").unwrap();
         }
         assert!(load_files(&[a.join("foo.khaki"), b.join("foo.khaki")]).is_err());
+    }
+
+    #[test]
+    fn file_parse_error_keeps_snippet() {
+        let dir = pkg_dir("badparse");
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("main.khaki"), "func main(: I32 = 1").unwrap();
+        match load_files(&[dir.join("main.khaki")]) {
+            Err(LoadError::Parse {
+                errors, sources, ..
+            }) => {
+                assert_eq!(sources.len(), 1);
+                assert!(!errors.is_empty());
+                assert!(errors[0].0.contains("expected"));
+            }
+            _ => panic!("expected parse error"),
+        }
     }
 
     #[test]
