@@ -19,6 +19,12 @@ pub fn check_expr(
     scope: &Scope,
 ) -> Result<(), Error> {
     match (expr, &typ.kind) {
+        (Expr::Tuple(elems, meta, _), TypeKind::Tuple) if elems.len() == typ.children.len() => {
+            for (elem, expected) in elems.iter_mut().zip(typ.children.iter()) {
+                check_expr(elem, expected, global, current, uses, local, scope)?;
+            }
+            *meta = Some(typ.clone());
+        }
         (expr, TypeKind::Any(existential)) => {
             let span = expr.span();
             let existential_unif = local.fresh(span);
@@ -330,6 +336,18 @@ pub fn infer_expr(
             infer_expr(struct_expr, global, current, uses, local, scope)?;
             let mut struct_type = struct_expr.get_type();
             local.apply_type(&mut struct_type);
+            if let TypeKind::Tuple = &struct_type.kind {
+                let index = field_name
+                    .parse::<usize>()
+                    .map_err(|_| Error::BadTupleIndex(field_name.clone(), *span))?;
+                let elem = struct_type
+                    .children
+                    .get(index)
+                    .cloned()
+                    .ok_or_else(|| Error::BadTupleIndex(field_name.clone(), *span))?;
+                *typ = Some((elem, index));
+                return Ok(());
+            }
             let TypeKind::Named(struct_path, struct_name) = &struct_type.kind else {
                 return Err(Error::NeedsTypeAnnotation(
                     struct_expr.as_ref().clone(),
@@ -378,6 +396,18 @@ pub fn infer_expr(
                     *elem_type = Some(local.fresh(*span));
                 }
             }
+        }
+        Expr::Tuple(elems, typ, span) => {
+            let mut children = Vec::with_capacity(elems.len());
+            for elem in elems.iter_mut() {
+                infer_expr(elem, global, current, uses, local, scope)?;
+                children.push(elem.get_type());
+            }
+            *typ = Some(Type {
+                kind: TypeKind::Tuple,
+                span: *span,
+                children,
+            });
         }
         Expr::Any(..) => {
             unreachable!()

@@ -27,6 +27,7 @@ pub enum Error {
     NeedsTypeAnnotation(Expr, Span),
     BadLValue(Expr, Span),
     BadArraySize(usize, Span),
+    BadTupleIndex(String, Span),
     BadInt(Type, Span),
     UnconstrainedType(Span),
     UnknownPath(Path),
@@ -47,6 +48,7 @@ impl Error {
             | Error::NeedsTypeAnnotation(_, span)
             | Error::BadLValue(_, span)
             | Error::BadArraySize(_, span)
+            | Error::BadTupleIndex(_, span)
             | Error::BadInt(_, span)
             | Error::UnconstrainedType(span)
             | Error::CantUnifyAcrossOpen(_, span)
@@ -196,6 +198,14 @@ fn resolve_expr_types(global: &Global, current: &Path, uses: &Uses, expr: &mut E
             }
         }
         Expr::Field(inner, _, _, _) => resolve_expr_types(global, current, uses, inner),
+        Expr::Tuple(elems, typ, _) => {
+            for elem in elems {
+                resolve_expr_types(global, current, uses, elem);
+            }
+            if let Some(typ) = typ {
+                resolve_type(global, current, uses, typ);
+            }
+        }
         Expr::Array(_, elems, elem_type, _) => {
             for elem in elems.iter_mut().flatten() {
                 resolve_expr_types(global, current, uses, elem);
@@ -266,6 +276,7 @@ impl Display for Error {
                 write!(f, "Expression is not a valid assignment target")
             }
             Error::BadArraySize(size, _) => write!(f, "Invalid array size {size}"),
+            Error::BadTupleIndex(index, _) => write!(f, "Bad tuple index {index}"),
             Error::BadInt(typ, _) => write!(f, "Bad integer type {typ}"),
             Error::UnconstrainedType(_) => write!(f, "Type annotation required"),
             Error::UnknownPath(path) => write!(f, "Unknown path {path:?}"),

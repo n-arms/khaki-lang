@@ -459,23 +459,41 @@ fn lower_expr(expr: &ast::Expr, fb: &mut FuncBuilder, env: &mut Env, global: &Gl
             let expr_val = lower_expr(expr, fb, env, global);
 
             let struct_type = expr_val.1.clone();
-            let TypeKind::Named(struct_path, struct_name) = &struct_type.kind else {
-                unreachable!();
+            let field_witnesses = match &struct_type.kind {
+                TypeKind::Named(struct_path, struct_name) => field_witnesses(
+                    &struct_type.children,
+                    struct_path,
+                    struct_name,
+                    fb,
+                    env,
+                    global,
+                    *span,
+                ),
+                TypeKind::Tuple => struct_type
+                    .children
+                    .iter()
+                    .map(|child| lower_witness(child, fb, env, global))
+                    .collect(),
+                _ => unreachable!(),
             };
-            let field_witnesses = field_witnesses(
-                &struct_type.children,
-                struct_path,
-                struct_name,
-                fb,
-                env,
-                global,
-                *span,
-            );
             fb.instr(
                 result.clone(),
                 result_witness,
                 ir::Value::FieldGet(field_index, field_witnesses),
                 vec![expr_val],
+                *span,
+            )
+        }
+        ast::Expr::Tuple(elems, _, span) => {
+            let slots: Vec<_> = elems
+                .iter()
+                .map(|elem| lower_expr(elem, fb, env, global))
+                .collect();
+            fb.instr(
+                result,
+                result_witness,
+                ir::Value::PackStruct(Path::new(vec![], *span), "".into()),
+                slots,
                 *span,
             )
         }
@@ -666,6 +684,14 @@ fn lower_witness(typ: &Type, fb: &mut FuncBuilder, env: &Env, global: &Global) -
             // generic params are witness-table args, keyed by "name_id" so they
             // don't collide with same-named value args
             ir::Witness::Dynamic(Box::new(env.get_var(&generic_name(name, *id)).clone()))
+        }
+        TypeKind::Tuple => {
+            let fields = typ
+                .children
+                .iter()
+                .map(|child| lower_witness(child, fb, env, global))
+                .collect();
+            struct_witness(fields, fb, span)
         }
         TypeKind::Array(count) => {
             let elem_witness = lower_witness(&typ.children[0], fb, env, global);
@@ -953,18 +979,23 @@ fn lower_lvalue_ref(
         ast::Expr::Op(ast::Op::Deref, args, ..) => lower_expr(&args[0], fb, env, global),
         ast::Expr::Field(expr, _, meta, span) => {
             let struct_type = expr.get_type();
-            let TypeKind::Named(struct_path, struct_name) = &struct_type.kind else {
-                unreachable!();
+            let field_witnesses = match &struct_type.kind {
+                TypeKind::Named(struct_path, struct_name) => field_witnesses(
+                    &struct_type.children,
+                    struct_path,
+                    struct_name,
+                    fb,
+                    env,
+                    global,
+                    *span,
+                ),
+                TypeKind::Tuple => struct_type
+                    .children
+                    .iter()
+                    .map(|child| lower_witness(child, fb, env, global))
+                    .collect(),
+                _ => unreachable!(),
             };
-            let field_witnesses = field_witnesses(
-                &struct_type.children,
-                struct_path,
-                struct_name,
-                fb,
-                env,
-                global,
-                *span,
-            );
             let (_, field_index) = meta.as_ref().unwrap();
             let container_ptr = lower_lvalue_ref(expr, fb, env, global);
             fb.instr(
@@ -1004,6 +1035,7 @@ fn lower_lvalue_ref(
         | ast::Expr::Literal(..)
         | ast::Expr::Call(..)
         | ast::Expr::Array(..)
+        | ast::Expr::Tuple(..)
         | ast::Expr::Any(..)
         | ast::Expr::Block(..) => unreachable!(),
     }

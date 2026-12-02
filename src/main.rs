@@ -1305,6 +1305,154 @@ mod tests {
     }
 
     #[test]
+    fn tuple_arity_mismatch() {
+        assert!(
+            crate::compile_and_run(
+                "tuple_arity",
+                r#"
+                func main(): I32 = {
+                    let p: (I32, Bool) = (1, True, 2);
+                    0
+                }
+                "#,
+                Config::default()
+            )
+            .is_none()
+        )
+    }
+
+    #[test]
+    fn tuple_elem_mismatch() {
+        assert!(
+            crate::compile_and_run(
+                "tuple_elem",
+                r#"
+                func main(): I32 = {
+                    let p: (I32, Bool) = (1, 2);
+                    0
+                }
+                "#,
+                Config::default()
+            )
+            .is_none()
+        )
+    }
+
+    #[test]
+    fn tuple_bad_index() {
+        for (name, source) in [
+            ("tuple_oob", "func main(): I32 = { let p = (1, True); p.2 }"),
+            (
+                "tuple_named",
+                "func main(): I32 = { let p = (1, True); p.foo }",
+            ),
+        ] {
+            assert!(crate::compile_and_run(name, source, Config::default()).is_none())
+        }
+    }
+
+    #[test]
+    fn tuple_basic() {
+        assert_eq!(
+            compile_and_run(
+                "tuple_basic",
+                r#"
+                func main(): I32 = {
+                    let p = (3, 4);
+                    p.0 + p.1
+                }
+                "#,
+                Config::default()
+            ),
+            7
+        )
+    }
+
+    #[test]
+    fn tuple_padding() {
+        assert_eq!(
+            compile_and_run(
+                "tuple_padded_read",
+                r#"
+                func main(): I32 = {
+                    let p: (I8, I32) = (1, 2);
+                    p.1
+                }
+                "#,
+                Config::default()
+            ),
+            2
+        );
+        assert_eq!(
+            compile_and_run(
+                "tuple_padded_size",
+                r#"
+                use std::mem::size_of;
+                func main(): U64 = {
+                    let p: (I8, I32) = (1, 2);
+                    size_of(p)
+                }
+                "#,
+                Config::default()
+            ),
+            8
+        )
+    }
+
+    #[test]
+    fn tuple_nested() {
+        assert_eq!(
+            compile_and_run(
+                "tuple_nested",
+                r#"
+                func main(): I32 = {
+                    let p = (1, (2, 3));
+                    p.0 + p.1.0 + p.1.1
+                }
+                "#,
+                Config::default()
+            ),
+            6
+        )
+    }
+
+    #[test]
+    fn tuple_set() {
+        assert_eq!(
+            compile_and_run(
+                "tuple_set",
+                r#"
+                func main(): I32 = {
+                    let p = (1, 2);
+                    set p.0 = 5;
+                    p.0 + p.1
+                }
+                "#,
+                Config::default()
+            ),
+            7
+        )
+    }
+
+    #[test]
+    fn tuple_generic() {
+        assert_eq!(
+            compile_and_run(
+                "tuple_generic",
+                r#"
+                func mkpair[a, b](x: a, y: b): (a, b) = (x, y)
+                func main(): I32 = {
+                    let p = mkpair(3, 4);
+                    p.0 + p.1
+                }
+                "#,
+                Config::default()
+            ),
+            7
+        )
+    }
+
+    #[test]
     fn field_through_generic_call() {
         assert_eq!(
             compile_and_run(
