@@ -1341,10 +1341,7 @@ mod tests {
     #[test]
     fn tuple_bad_index() {
         for (name, source) in [
-            (
-                "tuple_oob",
-                "func main(): I32 = { let p = (1, True); p.2 }",
-            ),
+            ("tuple_oob", "func main(): I32 = { let p = (1, True); p.2 }"),
             (
                 "tuple_named",
                 "func main(): I32 = { let p = (1, True); p.foo }",

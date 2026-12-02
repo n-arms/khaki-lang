@@ -19,9 +19,7 @@ pub fn check_expr(
     scope: &Scope,
 ) -> Result<(), Error> {
     match (expr, &typ.kind) {
-        (Expr::Tuple(elems, meta, _), TypeKind::Tuple)
-            if elems.len() == typ.children.len() =>
-        {
+        (Expr::Tuple(elems, meta, _), TypeKind::Tuple) if elems.len() == typ.children.len() => {
             for (elem, expected) in elems.iter_mut().zip(typ.children.iter()) {
                 check_expr(elem, expected, global, current, uses, local, scope)?;
             }
@@ -339,12 +337,14 @@ pub fn infer_expr(
             let mut struct_type = struct_expr.get_type();
             local.apply_type(&mut struct_type);
             if let TypeKind::Tuple = &struct_type.kind {
-                let index = field_name.parse::<usize>().map_err(|_| {
-                    Error::BadTupleIndex(field_name.clone(), *span)
-                })?;
-                let elem = struct_type.children.get(index).cloned().ok_or_else(|| {
-                    Error::BadTupleIndex(field_name.clone(), *span)
-                })?;
+                let index = field_name
+                    .parse::<usize>()
+                    .map_err(|_| Error::BadTupleIndex(field_name.clone(), *span))?;
+                let elem = struct_type
+                    .children
+                    .get(index)
+                    .cloned()
+                    .ok_or_else(|| Error::BadTupleIndex(field_name.clone(), *span))?;
                 *typ = Some((elem, index));
                 return Ok(());
             }
