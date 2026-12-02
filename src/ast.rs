@@ -415,16 +415,6 @@ pub enum Pattern {
     Struct(String, Vec<Pattern>, bool, Span),
 }
 
-impl Pattern {
-    pub fn span(&self) -> Span {
-        match self {
-            Pattern::Var(_, span) | Pattern::Tuple(_, _, span) | Pattern::Struct(_, _, _, span) => {
-                *span
-            }
-        }
-    }
-}
-
 #[derive(Clone, Debug)]
 pub enum Stmt {
     Let(Pattern, Option<Type>, Expr),

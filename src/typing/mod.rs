@@ -12,6 +12,7 @@ use crate::{
 
 pub mod env;
 mod infer;
+mod pattern;
 mod sig;
 mod solve;
 pub mod sub;
