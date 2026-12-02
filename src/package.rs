@@ -9,11 +9,14 @@ use crate::{
     parser::{parse_program, scan_program},
 };
 
+// Wired in std PR via a CLI entry point.
+#[allow(dead_code)]
 pub struct Manifest {
     pub name: String,
     pub deps: Vec<(String, PathBuf)>,
 }
 
+#[allow(dead_code)]
 fn get_string(value: &str) -> Option<String> {
     let value = value.trim();
     if value.len() >= 2 && value.starts_with('"') && value.ends_with('"') {
@@ -23,6 +26,7 @@ fn get_string(value: &str) -> Option<String> {
     }
 }
 
+#[allow(dead_code)]
 pub fn parse_manifest(text: &str) -> Result<Manifest, String> {
     let mut name: Option<String> = None;
     let mut deps = Vec::new();
@@ -61,6 +65,7 @@ pub fn parse_manifest(text: &str) -> Result<Manifest, String> {
     })
 }
 
+#[allow(dead_code)]
 fn walk_khaki(dir: &FsPath, out: &mut Vec<PathBuf>) -> std::io::Result<()> {
     for entry in fs::read_dir(dir)? {
         let entry = entry?;
@@ -74,6 +79,7 @@ fn walk_khaki(dir: &FsPath, out: &mut Vec<PathBuf>) -> std::io::Result<()> {
     Ok(())
 }
 
+#[allow(dead_code)]
 fn module_path(pkg: &str, src_root: &FsPath, file: &FsPath) -> Result<Vec<String>, String> {
     let rel = file
         .strip_prefix(src_root)
@@ -97,11 +103,14 @@ fn module_path(pkg: &str, src_root: &FsPath, file: &FsPath) -> Result<Vec<String
     Ok(path)
 }
 
+// Wired in std PR via a CLI entry point.
+#[allow(dead_code)]
 pub struct Loaded {
     pub sources: Vec<String>,
     pub modules: HashMap<Vec<String>, Module>,
 }
 
+#[allow(dead_code)]
 pub fn load_closure(root: &FsPath) -> Result<Loaded, String> {
     let mut queue = VecDeque::from([root.to_owned()]);
     let mut seen: HashSet<PathBuf> = HashSet::new();
@@ -151,60 +160,6 @@ pub fn load_closure(root: &FsPath) -> Result<Loaded, String> {
             .map(|(path, (module, _))| (path, module))
             .collect(),
     })
-}
-
-/// One module per file: `factorial.khaki` becomes module `factorial`,
-/// so `main.khaki` can call `factorial::factorial`.
-pub fn module_path_for_file(file: &FsPath) -> Result<Vec<String>, String> {
-    if file.extension().is_none_or(|e| e != "khaki") {
-        return Err(format!("{} is not a khaki file", file.display()));
-    }
-    let stem = file
-        .file_stem()
-        .map(|s| s.to_string_lossy().into_owned())
-        .ok_or_else(|| format!("{} has no file name", file.display()))?;
-    if stem.is_empty() {
-        return Err(format!("{} has no file name", file.display()));
-    }
-    Ok(vec![stem])
-}
-
-pub fn load_files(files: &[PathBuf]) -> Result<Loaded, String> {
-    let mut sources = Vec::new();
-    let mut modules: HashMap<Vec<String>, Module> = HashMap::new();
-    for file in files {
-        let path = module_path_for_file(file).map_err(|e| format!("{}: {e}", file.display()))?;
-        if modules.contains_key(&path) {
-            return Err(format!("duplicate module {}", path.join("::")));
-        }
-        let text = fs::read_to_string(file).map_err(|e| format!("{}: {e}", file.display()))?;
-        let tokens = scan_program(&text).map_err(|_| format!("{}: bad token", file.display()))?;
-        let parsed = parse_program(&text, &tokens, sources.len());
-        if parsed.has_errors() {
-            return Err(format!("{}: parse error", file.display()));
-        }
-        let module = parsed.unwrap();
-        sources.push(text);
-        modules.insert(path, module);
-    }
-    Ok(Loaded { sources, modules })
-}
-
-/// Walk up from `start` looking for a `khaki.toml` package root.
-pub fn find_package_root(start: &FsPath) -> Option<PathBuf> {
-    let mut dir = if start.is_file() {
-        start.parent().map(FsPath::to_path_buf)?
-    } else {
-        start.to_path_buf()
-    };
-    loop {
-        if dir.join("khaki.toml").is_file() {
-            return Some(dir);
-        }
-        if !dir.pop() {
-            return None;
-        }
-    }
 }
 
 #[cfg(test)]
@@ -305,57 +260,5 @@ mod tests {
         let dep_manifest = "name = \"app\"\n";
         fs::write(b_abs.join("khaki.toml"), dep_manifest).unwrap();
         assert!(load_closure(&pkg_dir("dup-app")).is_err());
-    }
-
-    #[test]
-    fn file_stem_is_module() {
-        assert_eq!(
-            module_path_for_file(std::path::Path::new("factorial.khaki")).unwrap(),
-            vec!["factorial".to_string()]
-        );
-        assert!(module_path_for_file(std::path::Path::new("main.txt")).is_err());
-    }
-
-    #[test]
-    fn loads_loose_files_as_modules() {
-        let dir = pkg_dir("loose");
-        let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(&dir).unwrap();
-        fs::write(
-            dir.join("main.khaki"),
-            "use factorial::factorial; func main(): I32 = factorial(3)",
-        )
-        .unwrap();
-        fs::write(
-            dir.join("factorial.khaki"),
-            "pub func factorial(n: I32): I32 = n",
-        )
-        .unwrap();
-        let loaded = load_files(&[dir.join("main.khaki"), dir.join("factorial.khaki")]).unwrap();
-        assert!(loaded.modules.contains_key(&vec!["main".to_string()]));
-        assert!(loaded.modules.contains_key(&vec!["factorial".to_string()]));
-    }
-
-    #[test]
-    fn rejects_duplicate_file_stems() {
-        let a = pkg_dir("dupstem-a");
-        let b = pkg_dir("dupstem-b");
-        for d in [&a, &b] {
-            let _ = fs::remove_dir_all(d);
-            fs::create_dir_all(d).unwrap();
-            fs::write(d.join("foo.khaki"), "pub func foo(): I32 = 1").unwrap();
-        }
-        assert!(load_files(&[a.join("foo.khaki"), b.join("foo.khaki")]).is_err());
-    }
-
-    #[test]
-    fn finds_package_root_upwards() {
-        let dir = pkg_dir("findroot");
-        let nested = dir.join("a").join("b");
-        let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(&nested).unwrap();
-        fs::write(dir.join("khaki.toml"), "name = \"app\"\n").unwrap();
-        assert_eq!(find_package_root(&nested).unwrap(), dir);
-        assert!(find_package_root(std::path::Path::new("/definitely-not-a-khaki-dir")).is_none());
     }
 }
