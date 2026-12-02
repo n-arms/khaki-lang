@@ -1453,6 +1453,138 @@ mod tests {
     }
 
     #[test]
+    fn tuple_destructure() {
+        assert_eq!(
+            compile_and_run(
+                "tuple_destructure",
+                r#"
+                func main(): I32 = {
+                    let (a, b) = (3, 4);
+                    a + b
+                }
+                "#,
+                Config::default()
+            ),
+            7
+        )
+    }
+
+    #[test]
+    fn struct_destructure() {
+        assert_eq!(
+            compile_and_run(
+                "struct_destructure",
+                r#"
+                struct Pair {
+                    x: I32
+                    y: I32
+                }
+                func main(): I32 = {
+                    let Pair(a, b) = Pair(3, 4);
+                    a + b
+                }
+                "#,
+                Config::default()
+            ),
+            7
+        )
+    }
+
+    #[test]
+    fn nested_destructure() {
+        assert_eq!(
+            compile_and_run(
+                "nested_destructure",
+                r#"
+                struct Pair {
+                    x: I32
+                    y: I32
+                }
+                func main(): I32 = {
+                    let (a, Pair(b, c)) = (1, Pair(2, 3));
+                    a + b + c
+                }
+                "#,
+                Config::default()
+            ),
+            6
+        )
+    }
+
+    #[test]
+    fn destructure_underscore_rest() {
+        assert_eq!(
+            compile_and_run(
+                "destructure_underscore",
+                r#"
+                func main(): I32 = {
+                    let (a, _) = (3, 4);
+                    a
+                }
+                "#,
+                Config::default()
+            ),
+            3
+        );
+        assert_eq!(
+            compile_and_run(
+                "destructure_rest",
+                r#"
+                struct Triple {
+                    x: I32
+                    y: I32
+                    z: I32
+                }
+                func main(): I32 = {
+                    let (a, ..) = (1, 2, 3);
+                    let Triple(b, ..) = Triple(4, 5, 6);
+                    a + b
+                }
+                "#,
+                Config::default()
+            ),
+            5
+        )
+    }
+
+    #[test]
+    fn destructure_annotated() {
+        assert_eq!(
+            compile_and_run(
+                "destructure_annotated",
+                r#"
+                func main(): I32 = {
+                    let (a, b): (I32, I32) = (3, 4);
+                    a + b
+                }
+                "#,
+                Config::default()
+            ),
+            7
+        )
+    }
+
+    #[test]
+    fn destructure_rejects_bad() {
+        for (name, source) in [
+            (
+                "destructure_arity",
+                "func main(): I32 = { let (a, b) = (1, 2, 3); 0 }",
+            ),
+            (
+                "destructure_dup",
+                "func main(): I32 = { let (a, a) = (1, 2); 0 }",
+            ),
+            (
+                "destructure_mismatch",
+                "struct Pair { x: I32 y: I32 } func main(): I32 = { let Pair(a, b) = (1, 2); 0 }",
+            ),
+        ] {
+            assert!(crate::compile_and_run(name, source, Config::default()).is_none())
+        }
+    }
+
+    #[test]
     fn field_through_generic_call() {
         assert_eq!(
             compile_and_run(

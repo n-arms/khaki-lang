@@ -421,9 +421,9 @@ fn lower_expr(expr: &ast::Expr, fb: &mut FuncBuilder, env: &mut Env, global: &Gl
             let mut inner = env.clone();
             for stmt in stmts {
                 match stmt {
-                    ast::Stmt::Let(var, _, value) => {
+                    ast::Stmt::Let(pat, _, value) => {
                         let slot = lower_expr(value, fb, &mut inner, global);
-                        inner.set_var(var.clone(), slot);
+                        bind_pattern(pat, slot, fb, &mut inner, global);
                     }
                     ast::Stmt::Set(lval, value) => {
                         let val_slot = lower_expr(value, fb, &mut inner, global);
@@ -577,6 +577,76 @@ fn lower_expr(expr: &ast::Expr, fb: &mut FuncBuilder, env: &mut Env, global: &Gl
                 vec![expr_val, t_witness],
                 *span,
             )
+        }
+    }
+}
+
+fn bind_pattern(
+    pat: &ast::Pattern,
+    slot: ir::Slot,
+    fb: &mut FuncBuilder,
+    env: &mut Env,
+    global: &Global,
+) {
+    match pat {
+        ast::Pattern::Var(name, _) => {
+            if name != "_" {
+                env.set_var(name.clone(), slot);
+            }
+        }
+        ast::Pattern::Tuple(elems, _, span) => {
+            let TypeKind::Tuple = &slot.1.kind else {
+                unreachable!()
+            };
+            let children = slot.1.children.clone();
+            let witnesses: Vec<_> = children
+                .iter()
+                .map(|child| lower_witness(child, fb, env, global))
+                .collect();
+            for (i, sub) in elems.iter().enumerate() {
+                let field_type = children[i].clone();
+                let field_witness = lower_witness(&field_type, fb, env, global);
+                let field_slot = fb.instr(
+                    field_type,
+                    field_witness,
+                    ir::Value::FieldGet(i, witnesses.clone()),
+                    vec![slot.clone()],
+                    *span,
+                );
+                bind_pattern(sub, field_slot, fb, env, global);
+            }
+        }
+        ast::Pattern::Struct(_, elems, _, span) => {
+            let TypeKind::Named(path, name) = &slot.1.kind else {
+                unreachable!()
+            };
+            let strukt = global.get_struct(path, name).unwrap().clone();
+            let mut sub = Sub::default();
+            for (param, arg) in strukt.generics.iter().zip(slot.1.children.iter()) {
+                sub.set_generic(param.clone(), arg.clone());
+            }
+            let mut fields = Vec::new();
+            for (_, field) in strukt.fields.iter() {
+                let mut field = field.clone();
+                sub.typ(&mut field);
+                fields.push(field);
+            }
+            let witnesses: Vec<_> = fields
+                .iter()
+                .map(|field| lower_witness(field, fb, env, global))
+                .collect();
+            for (i, sub_pat) in elems.iter().enumerate() {
+                let field_type = fields[i].clone();
+                let field_witness = lower_witness(&field_type, fb, env, global);
+                let field_slot = fb.instr(
+                    field_type,
+                    field_witness,
+                    ir::Value::FieldGet(i, witnesses.clone()),
+                    vec![slot.clone()],
+                    *span,
+                );
+                bind_pattern(sub_pat, field_slot, fb, env, global);
+            }
         }
     }
 }

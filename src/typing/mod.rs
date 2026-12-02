@@ -28,6 +28,8 @@ pub enum Error {
     BadLValue(Expr, Span),
     BadArraySize(usize, Span),
     BadTupleIndex(String, Span),
+    BadPatternArity(usize, usize, Span),
+    DuplicateBinding(String, Span),
     BadInt(Type, Span),
     UnconstrainedType(Span),
     UnknownPath(Path),
@@ -49,6 +51,8 @@ impl Error {
             | Error::BadLValue(_, span)
             | Error::BadArraySize(_, span)
             | Error::BadTupleIndex(_, span)
+            | Error::BadPatternArity(_, _, span)
+            | Error::DuplicateBinding(_, span)
             | Error::BadInt(_, span)
             | Error::UnconstrainedType(span)
             | Error::CantUnifyAcrossOpen(_, span)
@@ -277,6 +281,13 @@ impl Display for Error {
             }
             Error::BadArraySize(size, _) => write!(f, "Invalid array size {size}"),
             Error::BadTupleIndex(index, _) => write!(f, "Bad tuple index {index}"),
+            Error::BadPatternArity(expected, got, _) => {
+                write!(
+                    f,
+                    "Wrong number of fields in pattern: expected {expected}, got {got}"
+                )
+            }
+            Error::DuplicateBinding(name, _) => write!(f, "Duplicate binding {name}"),
             Error::BadInt(typ, _) => write!(f, "Bad integer type {typ}"),
             Error::UnconstrainedType(_) => write!(f, "Type annotation required"),
             Error::UnknownPath(path) => write!(f, "Unknown path {path:?}"),
