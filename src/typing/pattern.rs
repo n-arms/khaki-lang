@@ -278,6 +278,31 @@ pub fn resolve_enum_path<'g>(
     }
 }
 
+/// Which arm of a match on `en` this pattern selects. A bare struct
+/// pattern counts as its variant by the implicit `use Enum::*` in the
+/// enum's home module; anything else is left for binding to accept or reject.
+pub enum ArmKind {
+    Variant(usize),
+    Wildcard,
+    Other,
+}
+
+pub fn classify_arm(pat: &Pattern, en: &Enum) -> ArmKind {
+    let position = |name: &String| en.variants.iter().position(|v| v.name == *name);
+    match pat {
+        Pattern::Enum(_, variant, _, _, _) => match position(variant) {
+            Some(i) => ArmKind::Variant(i),
+            None => ArmKind::Other,
+        },
+        Pattern::Struct(name, _, _, _) => match position(name) {
+            Some(i) => ArmKind::Variant(i),
+            None => ArmKind::Other,
+        },
+        Pattern::Var(..) => ArmKind::Wildcard,
+        Pattern::Tuple(..) => ArmKind::Other,
+    }
+}
+
 pub fn lookup_bare_variant<'g>(
     global: &'g Global,
     current: &Path,

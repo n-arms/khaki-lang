@@ -8,7 +8,9 @@ use crate::{
     typing::{
         Error, Uses,
         env::{Global, Local, Scope},
-        pattern::{bind_pattern, check_duplicates, single_habitable_variant},
+        pattern::{
+            ArmKind, bind_pattern, check_duplicates, classify_arm, single_habitable_variant,
+        },
         sub::Sub,
     },
 };
@@ -519,19 +521,11 @@ fn enforce_irrefutable(
     }
 }
 
-// Names the scrutinee enum's variant an arm matches, if any. Cross-enum
-// and struct arms are left for bind_pattern to accept or reject.
+// Names the scrutinee enum's variant an arm matches, if any.
 fn match_variant_name(pat: &crate::ast::Pattern, en: &Enum) -> Option<String> {
-    match pat {
-        crate::ast::Pattern::Var(..) | crate::ast::Pattern::Tuple(..) => None,
-        crate::ast::Pattern::Struct(name, _, _, _) => {
-            if en.variants.iter().any(|v| v.name == *name) {
-                Some(name.clone())
-            } else {
-                None
-            }
-        }
-        crate::ast::Pattern::Enum(_, variant, _, _, _) => Some(variant.clone()),
+    match classify_arm(pat, en) {
+        ArmKind::Variant(i) => Some(en.variants[i].name.clone()),
+        _ => None,
     }
 }
 
