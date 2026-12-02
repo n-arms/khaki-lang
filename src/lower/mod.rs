@@ -479,6 +479,9 @@ fn lower_expr(expr: &ast::Expr, fb: &mut FuncBuilder, env: &mut Env, global: &Gl
                 *span,
             )
         }
+        ast::Expr::Tuple(..) => {
+            unreachable!("tuple lowering lands in #56")
+        }
         ast::Expr::Array(size, elems, elem_type, span) => {
             let elem_slots = elems
                 .iter()
@@ -666,6 +669,9 @@ fn lower_witness(typ: &Type, fb: &mut FuncBuilder, env: &Env, global: &Global) -
             // generic params are witness-table args, keyed by "name_id" so they
             // don't collide with same-named value args
             ir::Witness::Dynamic(Box::new(env.get_var(&generic_name(name, *id)).clone()))
+        }
+        TypeKind::Tuple => {
+            unreachable!("tuple witnesses land in #56")
         }
         TypeKind::Array(count) => {
             let elem_witness = lower_witness(&typ.children[0], fb, env, global);
@@ -1004,6 +1010,7 @@ fn lower_lvalue_ref(
         | ast::Expr::Literal(..)
         | ast::Expr::Call(..)
         | ast::Expr::Array(..)
+        | ast::Expr::Tuple(..)
         | ast::Expr::Any(..)
         | ast::Expr::Block(..) => unreachable!(),
     }

@@ -173,6 +173,7 @@ impl fmt::Debug for Type {
                 }
             }
             TypeKind::Array(size) => write!(f, "[{:?} x {size}]", self.children[0]),
+            TypeKind::Tuple => write!(f, "tuple{:?}", self.children),
         }
     }
 }
@@ -322,6 +323,7 @@ pub enum TypeKind {
     Unif(usize),
     Generic(String, usize),
     Array(usize),
+    Tuple,
 }
 
 #[derive(Clone, PartialEq, Eq, Hash, Debug)]
@@ -396,6 +398,7 @@ pub enum Expr {
     Block(Vec<Stmt>, Option<Box<Expr>>, Span),
     Field(Box<Expr>, String, Option<(Type, usize)>, Span),
     Array(usize, Option<Vec<Expr>>, Option<Type>, Span),
+    Tuple(Vec<Expr>, Option<Type>, Span),
     Any(Box<Expr>, Option<AnyMeta>, Span),
 }
 
@@ -429,6 +432,7 @@ impl Expr {
                 }
             }
             Expr::Array(_, _, elem_type, span) => Type::slice(elem_type.clone().unwrap(), *span),
+            Expr::Tuple(_, typ, _) => typ.clone().unwrap(),
             Expr::Any(_, meta, _) => meta.as_ref().unwrap().result.clone(),
         }
     }
@@ -442,6 +446,7 @@ impl Expr {
             | Expr::Block(_, _, span)
             | Expr::Field(_, _, _, span)
             | Expr::Array(_, _, _, span)
+            | Expr::Tuple(_, _, span)
             | Expr::Any(_, _, span) => *span,
             Expr::Literal(literal, _) => match literal {
                 Literal::Bool(_, span) | Literal::Number(_, span) | Literal::Unit(span) => *span,
@@ -526,6 +531,10 @@ impl fmt::Display for Type {
             TypeKind::Unif(unif) => write!(f, "unif{unif}"),
             TypeKind::Generic(name, _) => write!(f, "{name}"),
             TypeKind::Array(size) => write!(f, "[{size}]{}{{}}", self.children[0]),
+            TypeKind::Tuple => {
+                let elems: Vec<_> = self.children.iter().map(|c| format!("{c}")).collect();
+                write!(f, "({})", elems.join(", "))
+            }
         }
     }
 }

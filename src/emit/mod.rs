@@ -28,6 +28,7 @@ fn emit_type(typ: &Type) -> String {
         Func(..) => "ptr".into(),
         Any(..) => emit_type(&typ.children[0]),
         Named(..) => unreachable!(),
+        Tuple => unreachable!(),
         Primitive(prim) => match prim {
             Prim::Int(int_type) => format!("i{}", int_type.width() * 8),
             Prim::Bool => "i8".into(),

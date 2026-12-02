@@ -75,6 +75,7 @@ impl Sub {
             TypeKind::Unif(unif) => *typ = self.unif(*unif, typ.span),
             TypeKind::Generic(name, id) => *typ = self.generic(name, *id, typ.span),
             TypeKind::Array(_) => {}
+            TypeKind::Tuple => {}
             TypeKind::Cor(..) => {}
         }
     }
@@ -135,6 +136,14 @@ impl Sub {
                 }
                 if let Some(result) = result {
                     self.expr(result);
+                }
+            }
+            Expr::Tuple(elems, typ, _) => {
+                for elem in elems {
+                    self.expr(elem);
+                }
+                if let Some(typ) = typ {
+                    self.typ(typ);
                 }
             }
             Expr::Array(_, elems, elem_type, _) => {

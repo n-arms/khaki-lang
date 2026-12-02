@@ -379,6 +379,18 @@ pub fn infer_expr(
                 }
             }
         }
+        Expr::Tuple(elems, typ, span) => {
+            let mut children = Vec::with_capacity(elems.len());
+            for elem in elems.iter_mut() {
+                infer_expr(elem, global, current, uses, local, scope)?;
+                children.push(elem.get_type());
+            }
+            *typ = Some(Type {
+                kind: TypeKind::Tuple,
+                span: *span,
+                children,
+            });
+        }
         Expr::Any(..) => {
             unreachable!()
         }

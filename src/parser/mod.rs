@@ -204,7 +204,34 @@ fn module<'a, I: Input<'a, Token = TokenKind, Span = SimpleSpan>>(
                 Type::func(generics, args, result, get_span(e, file_id))
             });
 
-        let base = generic.or(named).or(slice).or(func).or(any);
+        let tuple = typ
+            .clone()
+            .then(
+                just(TokenKind::Comma)
+                    .ignore_then(typ.clone())
+                    .repeated()
+                    .at_least(1)
+                    .collect::<Vec<_>>(),
+            )
+            .delimited_by(just(TokenKind::LeftParen), just(TokenKind::RightParen))
+            .map_with(move |(first, mut rest), e| {
+                rest.insert(0, first);
+                Type {
+                    kind: TypeKind::Tuple,
+                    span: get_span(e, file_id),
+                    children: rest,
+                }
+            });
+        let paren_type = typ
+            .clone()
+            .delimited_by(just(TokenKind::LeftParen), just(TokenKind::RightParen));
+        let base = generic
+            .or(named)
+            .or(slice)
+            .or(func)
+            .or(any)
+            .or(tuple)
+            .or(paren_type);
         base.then(just(TokenKind::Star).repeated().collect::<Vec<_>>())
             .map_with(move |(mut typ, stars), e| {
                 for _star in stars {
@@ -348,6 +375,20 @@ fn module<'a, I: Input<'a, Token = TokenKind, Span = SimpleSpan>>(
             let parens = expr
                 .clone()
                 .delimited_by(just(TokenKind::LeftParen), just(TokenKind::RightParen));
+            let tuple_lit = expr
+                .clone()
+                .then(
+                    just(TokenKind::Comma)
+                        .ignore_then(expr.clone())
+                        .repeated()
+                        .at_least(1)
+                        .collect::<Vec<_>>(),
+                )
+                .delimited_by(just(TokenKind::LeftParen), just(TokenKind::RightParen))
+                .map_with(move |(first, mut rest), e| {
+                    rest.insert(0, first);
+                    Expr::Tuple(rest, None, get_span(e, file_id))
+                });
             let _yield = just(TokenKind::Yield)
                 .map_with(move |_, e| Expr::Op(Op::Yield, vec![], None, get_span(e, file_id)));
             let base = literal
@@ -358,6 +399,7 @@ fn module<'a, I: Input<'a, Token = TokenKind, Span = SimpleSpan>>(
                 .or(_while)
                 .or(_yield)
                 .or(array_literal)
+                .or(tuple_lit)
                 .or(parens);
 
             let call_args = list(expr.clone(), file_id)
@@ -411,7 +453,7 @@ fn module<'a, I: Input<'a, Token = TokenKind, Span = SimpleSpan>>(
                 ),
                 postfix(
                     100,
-                    just(TokenKind::Dot).ignore_then(name(input)),
+                    just(TokenKind::Dot).ignore_then(name(input).or(num(input))),
                     move |lhs, name, e| {
                         Expr::Field(Box::new(lhs), name, None, get_span(e, file_id))
                     },
@@ -907,5 +949,45 @@ mod tests {
         assert!(module.funcs["transmute"].body.is_none());
         assert!(module.funcs["witness_of"].is_builtin);
         assert!(module.funcs["witness_of"].is_pub);
+    }
+
+    #[test]
+    fn tuple_type() {
+        let source = "func f(p: (I32, Bool)): I32 = 0";
+        let tokens = scan_program(source).unwrap();
+        let module = parse_program(source, &tokens, 0).unwrap();
+        let (_, typ) = &module.funcs["f"].args[0];
+        assert!(matches!(typ.kind, crate::ast::TypeKind::Tuple));
+        assert_eq!(typ.children.len(), 2);
+    }
+
+    #[test]
+    fn tuple_value() {
+        let source = "func main(): I32 = { let p = (1, True); 0 }";
+        test_parse(source);
+    }
+
+    #[test]
+    fn nested_tuple() {
+        let source = "func f(p: (I32, (Bool, I32))): I32 = 0";
+        let tokens = scan_program(source).unwrap();
+        let module = parse_program(source, &tokens, 0).unwrap();
+        let (_, typ) = &module.funcs["f"].args[0];
+        assert!(matches!(typ.kind, crate::ast::TypeKind::Tuple));
+        assert!(matches!(typ.children[1].kind, crate::ast::TypeKind::Tuple));
+    }
+
+    #[test]
+    fn tuple_field_access() {
+        test_parse("func main(): I32 = { let p = (1, True); p.0 }");
+    }
+
+    #[test]
+    fn paren_is_not_tuple() {
+        test_parse("func main(): I32 = (1 + 2)");
+        for bad in ["func main(): I32 = ()", "func main(): I32 = (1,)"] {
+            let tokens = scan_program(bad).unwrap();
+            assert!(parse_program(bad, &tokens, 0).has_errors());
+        }
     }
 }

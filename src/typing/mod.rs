@@ -196,6 +196,14 @@ fn resolve_expr_types(global: &Global, current: &Path, uses: &Uses, expr: &mut E
             }
         }
         Expr::Field(inner, _, _, _) => resolve_expr_types(global, current, uses, inner),
+        Expr::Tuple(elems, typ, _) => {
+            for elem in elems {
+                resolve_expr_types(global, current, uses, elem);
+            }
+            if let Some(typ) = typ {
+                resolve_type(global, current, uses, typ);
+            }
+        }
         Expr::Array(_, elems, elem_type, _) => {
             for elem in elems.iter_mut().flatten() {
                 resolve_expr_types(global, current, uses, elem);
