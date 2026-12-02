@@ -288,6 +288,73 @@ mod tests {
     }
 
     #[test]
+    fn if_without_else() {
+        assert_eq!(
+            compile_and_run(
+                "if_without_else",
+                r#"func main(): I32 = {
+                let x = 0;
+                if True { set x = 3 };
+                if False { set x = 5 };
+                x
+            }"#,
+                Config::default()
+            ),
+            3
+        )
+    }
+
+    #[test]
+    fn then_without_else() {
+        assert_eq!(
+            compile_and_run(
+                "then_without_else",
+                r#"
+                func set3(x: I32*): Unit = { set x* = 3 }
+                func main(): I32 = {
+                    let x = 0;
+                    if True then set3(x&);
+                    x
+                }
+            "#,
+                Config::default()
+            ),
+            3
+        )
+    }
+
+    #[test]
+    fn else_if_chain() {
+        assert_eq!(
+            compile_and_run(
+                "else_if_chain",
+                r#"func main(): I32 = {
+                let x = 2;
+                if x == 1 { 10 } else if x == 2 { 20 } else { 30 }
+            }"#,
+                Config::default()
+            ),
+            20
+        )
+    }
+
+    #[test]
+    fn else_if_no_else() {
+        assert_eq!(
+            compile_and_run(
+                "else_if_no_else",
+                r#"func main(): I32 = {
+                let x = 0;
+                if False { set x = 1 } else if True { set x = 2 };
+                x
+            }"#,
+                Config::default()
+            ),
+            2
+        )
+    }
+
+    #[test]
     fn remainder_mixed_signs() {
         assert_eq!(
             compile_and_run(

@@ -295,20 +295,15 @@ fn module<'a, I: Input<'a, Token = TokenKind, Span = SimpleSpan>>(
                 .then(
                     just(TokenKind::Then)
                         .ignore_then(expr.clone())
-                        .then_ignore(just(TokenKind::Else))
-                        .then(expr.clone())
+                        .then(just(TokenKind::Else).ignore_then(expr.clone()).or_not())
                         .or(block
                             .clone()
-                            .then_ignore(just(TokenKind::Else))
-                            .then(expr.clone())),
+                            .then(just(TokenKind::Else).ignore_then(expr.clone()).or_not())),
                 )
                 .map_with(move |(cond, (if_true, if_false)), e| {
-                    Expr::Op(
-                        Op::If,
-                        vec![cond, if_true, if_false],
-                        None,
-                        get_span(e, file_id),
-                    )
+                    let span = get_span(e, file_id);
+                    let if_false = if_false.unwrap_or(Expr::Block(Vec::new(), None, span));
+                    Expr::Op(Op::If, vec![cond, if_true, if_false], None, span)
                 });
             let _while = just(TokenKind::While)
                 .ignore_then(expr.clone())
