@@ -13,6 +13,7 @@ use crate::{
 pub mod env;
 mod infer;
 mod pattern;
+pub use pattern::{ArmKind, classify_arm};
 mod sig;
 mod solve;
 pub mod sub;
@@ -38,6 +39,7 @@ pub enum Error {
     BadOpen(Expr, Span),
     Private(String, Span),
     BadBuiltin(Span),
+    RefutablePattern(Span),
 }
 
 impl Error {
@@ -54,6 +56,7 @@ impl Error {
             | Error::BadTupleIndex(_, span)
             | Error::BadPatternArity(_, _, span)
             | Error::DuplicateBinding(_, span)
+            | Error::RefutablePattern(span)
             | Error::BadInt(_, span)
             | Error::UnconstrainedType(span)
             | Error::CantUnifyAcrossOpen(_, span)
@@ -129,7 +132,10 @@ fn resolve_named(global: &Global, current: &Path, uses: &Uses, path: &mut Path, 
     // and `lookup_bare_func` finds it before the import.
     {
         let probe = Path::new(current.path.clone(), path.span);
-        if global.get_struct(&probe, name).is_ok() || global.get_func(&probe, name).is_ok() {
+        if global.get_struct(&probe, name).is_ok()
+            || global.get_func(&probe, name).is_ok()
+            || global.get_enum(&probe, name).is_ok()
+        {
             path.path = current.path.clone();
             return;
         }
@@ -154,6 +160,13 @@ fn resolve_module(global: &Global, current: &Path, uses: &Uses, module: &mut Mod
     for strukt in module.structs.values_mut() {
         for field in strukt.fields.values_mut() {
             resolve_type(global, current, uses, field);
+        }
+    }
+    for en in module.enums.values_mut() {
+        for variant in en.variants.iter_mut() {
+            for payload in variant.payload.iter_mut() {
+                resolve_type(global, current, uses, payload);
+            }
         }
     }
     for func in module.funcs.values_mut() {
@@ -209,6 +222,15 @@ fn resolve_expr_types(global: &Global, current: &Path, uses: &Uses, expr: &mut E
         Expr::Tuple(elems, typ, _) => {
             for elem in elems {
                 resolve_expr_types(global, current, uses, elem);
+            }
+            if let Some(typ) = typ {
+                resolve_type(global, current, uses, typ);
+            }
+        }
+        Expr::Match(scrut, arms, typ, _) => {
+            resolve_expr_types(global, current, uses, scrut);
+            for (_, body) in arms {
+                resolve_expr_types(global, current, uses, body);
             }
             if let Some(typ) = typ {
                 resolve_type(global, current, uses, typ);
@@ -299,6 +321,7 @@ impl Display for Error {
             Error::BadOpen(..) => write!(f, "Cannot open expression"),
             Error::Private(name, _) => write!(f, "{name} is private"),
             Error::BadBuiltin(_) => write!(f, "builtin func must have no body"),
+            Error::RefutablePattern(_) => write!(f, "refutable pattern in let"),
         }
     }
 }

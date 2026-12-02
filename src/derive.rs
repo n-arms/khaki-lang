@@ -96,6 +96,7 @@ pub fn derive_cor_structs(modules: &mut HashMap<Vec<String>, Module>) {
                     func.name.clone(),
                     Module {
                         structs: HashMap::from([(func.name.clone(), cor_struct)]),
+                        enums: HashMap::new(),
                         funcs: HashMap::from([(cor_func.name.clone(), cor_func)]),
                         uses: Vec::new(),
                     },

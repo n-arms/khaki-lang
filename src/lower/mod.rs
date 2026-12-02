@@ -4,7 +4,7 @@ use crate::{
     ast::{self, IntType, Path, Span, Type, TypeKind},
     ir,
     lower::builder::FuncBuilder,
-    typing::{env::Global, sub::Sub},
+    typing::{ArmKind, classify_arm, env::Global, sub::Sub},
 };
 
 mod builder;
@@ -378,6 +378,21 @@ fn lower_expr(expr: &ast::Expr, fb: &mut FuncBuilder, env: &mut Env, global: &Gl
             }
         }
         ast::Expr::Call(func, args, meta, span) => {
+            if let Some((variant, union)) =
+                enum_ctor_for_call(func, &result, global, fb, env, *span)
+            {
+                let arg_vals: Vec<_> = args
+                    .iter()
+                    .map(|arg| lower_expr(arg, fb, env, global))
+                    .collect();
+                return fb.instr(
+                    result,
+                    result_witness,
+                    ir::Value::PackEnum { variant, union },
+                    arg_vals,
+                    *span,
+                );
+            }
             if let ast::Expr::Func(path, name, _, _) = func.as_ref() {
                 if path.path == vec!["std".to_owned(), "mem".to_owned()] && name == "transmute" {
                     let arg_vals: Vec<_> = args
@@ -496,6 +511,9 @@ fn lower_expr(expr: &ast::Expr, fb: &mut FuncBuilder, env: &mut Env, global: &Gl
                 slots,
                 *span,
             )
+        }
+        ast::Expr::Match(scrut, arms, _, span) => {
+            lower_match(scrut, arms, &result, result_witness, fb, env, global, *span)
         }
         ast::Expr::Array(size, elems, elem_type, span) => {
             let elem_slots = elems
@@ -616,11 +634,31 @@ fn bind_pattern(
                 bind_pattern(sub, field_slot, fb, env, global);
             }
         }
-        ast::Pattern::Struct(_, elems, _, span) => {
-            let TypeKind::Named(path, name) = &slot.1.kind else {
+        ast::Pattern::Struct(name, elems, _, span) => {
+            let TypeKind::Named(path, enum_or_struct) = &slot.1.kind else {
                 unreachable!()
             };
-            let strukt = global.get_struct(path, name).unwrap().clone();
+            // Bare enum variant in defining module lowers like its qualified form.
+            if global.get_struct(path, enum_or_struct).is_err()
+                && let Ok(en) = global.get_enum(path, enum_or_struct)
+            {
+                let en = en.clone();
+                if let Some(variant_idx) = en.variants.iter().position(|v| v.name == *name) {
+                    bind_enum_payload(
+                        &en,
+                        variant_idx,
+                        elems,
+                        &slot,
+                        &enum_union_witness(&en, &slot.1.children, fb, env, global, *span),
+                        fb,
+                        env,
+                        global,
+                        *span,
+                    );
+                    return;
+                }
+            }
+            let strukt = global.get_struct(path, enum_or_struct).unwrap().clone();
             let mut sub = Sub::default();
             for (param, arg) in strukt.generics.iter().zip(slot.1.children.iter()) {
                 sub.set_generic(param.clone(), arg.clone());
@@ -648,6 +686,478 @@ fn bind_pattern(
                 bind_pattern(sub_pat, field_slot, fb, env, global);
             }
         }
+        ast::Pattern::Enum(_, variant, elems, _, span) => {
+            // Irrefutable `let` path: single-habitable checked in typing.
+            let TypeKind::Named(path, name) = &slot.1.kind else {
+                unreachable!()
+            };
+            let en = global.get_enum(path, name).unwrap().clone();
+            let Some(variant_idx) = en.variants.iter().position(|v| v.name == *variant) else {
+                unreachable!()
+            };
+            let union = enum_union_witness(&en, &slot.1.children, fb, env, global, *span);
+            bind_enum_payload(
+                &en,
+                variant_idx,
+                elems,
+                &slot,
+                &union,
+                fb,
+                env,
+                global,
+                *span,
+            );
+        }
+    }
+}
+
+fn enum_tag_witness() -> ir::Witness {
+    ir::Witness::Static { size: 8, align: 8 }
+}
+
+fn union_witness(variants: Vec<ir::Witness>, fb: &mut FuncBuilder, span: Span) -> ir::Witness {
+    let align_up = |value: usize, align: usize| value.div_ceil(align) * align;
+    if variants.is_empty() {
+        return ir::Witness::Static { size: 0, align: 1 };
+    }
+    if variants
+        .iter()
+        .all(|w| matches!(w, ir::Witness::Static { .. }))
+    {
+        let mut max_size = 0usize;
+        let mut max_align = 1usize;
+        for w in &variants {
+            let ir::Witness::Static { size, align } = w else {
+                unreachable!()
+            };
+            max_size = max_size.max(*size);
+            max_align = max_align.max(*align);
+        }
+        return ir::Witness::Static {
+            size: align_up(max_size, max_align),
+            align: max_align,
+        };
+    }
+    // Dynamic max: union size is max payload size rounded up to max payload align.
+    let mut max_size = usize_literal(fb, 0, span);
+    let mut max_align = usize_literal(fb, 1, span);
+    for field in variants {
+        let (size, align) = match field {
+            ir::Witness::Static { size, align } => (
+                usize_literal(fb, size, span),
+                usize_literal(fb, align, span),
+            ),
+            ir::Witness::Dynamic(slot) => {
+                let witnesses = vec![
+                    integer_witness(&IntType::usize()),
+                    integer_witness(&IntType::usize()),
+                ];
+                let size = fb.instr(
+                    Type::int(IntType::usize(), span),
+                    integer_witness(&IntType::usize()),
+                    ir::Value::FieldGet(0, witnesses.clone()),
+                    vec![slot.as_ref().clone()],
+                    span,
+                );
+                let align = fb.instr(
+                    Type::int(IntType::usize(), span),
+                    integer_witness(&IntType::usize()),
+                    ir::Value::FieldGet(1, witnesses),
+                    vec![slot.as_ref().clone()],
+                    span,
+                );
+                (size, align)
+            }
+        };
+        max_size = usize_arith(fb, ast::Arith::Max, max_size, size, span);
+        max_align = usize_arith(fb, ast::Arith::Max, max_align, align, span);
+    }
+    let size = usize_align_up(fb, max_size, max_align.clone(), span);
+    let witness_slot = fb.instr(
+        witness_type(span),
+        witness_witness(),
+        ir::Value::PackStruct(crate::ast::std_mem_path(span), "Witness".into()),
+        vec![size, max_align],
+        span,
+    );
+    ir::Witness::Dynamic(Box::new(witness_slot))
+}
+
+fn payload_witness(
+    payload: &[Type],
+    fb: &mut FuncBuilder,
+    env: &Env,
+    global: &Global,
+) -> ir::Witness {
+    if payload.is_empty() {
+        return unit_witness();
+    }
+    if payload.len() == 1 {
+        return lower_witness(&payload[0], fb, env, global);
+    }
+    let fields: Vec<_> = payload
+        .iter()
+        .map(|field| lower_witness(field, fb, env, global))
+        .collect();
+    struct_witness(fields, fb, payload[0].span)
+}
+
+fn lower_enum_witness(typ: &Type, fb: &mut FuncBuilder, env: &Env, global: &Global) -> ir::Witness {
+    let span = typ.span;
+    let TypeKind::Named(path, name) = &typ.kind else {
+        unreachable!()
+    };
+    let en = global.get_enum(path, name).unwrap().clone();
+    let union = enum_union_witness(&en, &typ.children, fb, env, global, span);
+    struct_witness(vec![enum_tag_witness(), union], fb, span)
+}
+
+fn enum_union_witness(
+    en: &crate::ast::Enum,
+    children: &[Type],
+    fb: &mut FuncBuilder,
+    env: &Env,
+    global: &Global,
+    span: Span,
+) -> ir::Witness {
+    let mut sub = Sub::default();
+    for (param, arg) in en.generics.iter().zip(children.iter()) {
+        sub.set_generic(param.clone(), arg.clone());
+    }
+    let mut variant_witnesses = Vec::with_capacity(en.variants.len());
+    for variant in &en.variants {
+        let mut payload = variant.payload.clone();
+        for field in payload.iter_mut() {
+            sub.typ(field);
+        }
+        variant_witnesses.push(payload_witness(&payload, fb, env, global));
+    }
+    union_witness(variant_witnesses, fb, span)
+}
+
+fn enum_ctor_for_call(
+    func: &ast::Expr,
+    result: &Type,
+    global: &Global,
+    fb: &mut FuncBuilder,
+    env: &mut Env,
+    span: Span,
+) -> Option<(usize, ir::Witness)> {
+    let ast::Expr::Func(path, name, _, _) = func else {
+        return None;
+    };
+    // Resolve `path:name` to an enum variant.
+    let (en, variant_index) = if path.path.is_empty() {
+        // Bare `Variant`: search current? Result type names the enum.
+        let TypeKind::Named(enum_path, enum_name) = &result.kind else {
+            return None;
+        };
+        let en = global.get_enum(enum_path, enum_name).ok()?.clone();
+        let index = en.variants.iter().position(|v| v.name == *name)?;
+        (en, index)
+    } else {
+        let enum_name = path.path.last()?.clone();
+        let module_prefix: Vec<String> = path.path[..path.path.len() - 1].to_vec();
+        let (_, en) = if module_prefix.is_empty() {
+            // `Enum::Variant`: enum in result type's module.
+            let TypeKind::Named(enum_path, enum_name_) = &result.kind else {
+                return None;
+            };
+            if enum_name_ != &enum_name {
+                return None;
+            }
+            let en = global.get_enum(enum_path, &enum_name).ok()?.clone();
+            (enum_path.clone(), en)
+        } else {
+            let module_path = Path::new(module_prefix, span);
+            let en = global.get_enum(&module_path, &enum_name).ok()?.clone();
+            (module_path, en)
+        };
+        let index = en.variants.iter().position(|v| v.name == *name)?;
+        (en, index)
+    };
+    let union = enum_union_witness(&en, &result.children, fb, env, global, span);
+    Some((variant_index, union))
+}
+
+#[allow(clippy::too_many_arguments)]
+fn lower_match(
+    scrut: &ast::Expr,
+    arms: &[(ast::Pattern, ast::Expr)],
+    result: &Type,
+    result_witness: ir::Witness,
+    fb: &mut FuncBuilder,
+    env: &mut Env,
+    global: &Global,
+    span: Span,
+) -> ir::Slot {
+    // Scrutinee evaluated once; tag drives a Switch over variant indices.
+    let scrut_slot = lower_expr(scrut, fb, env, global);
+    let scrut_type = scrut_slot.1.clone();
+    let TypeKind::Named(enum_path, enum_name) = &scrut_type.kind else {
+        unreachable!()
+    };
+    let en = global.get_enum(enum_path, enum_name).unwrap().clone();
+    let mut sub = Sub::default();
+    for (param, arg) in en.generics.iter().zip(scrut_type.children.iter()) {
+        sub.set_generic(param.clone(), arg.clone());
+    }
+    let union = enum_union_witness(&en, &scrut_type.children, fb, env, global, span);
+    let tag_slot = fb.instr(
+        Type::int(IntType::usize(), span),
+        integer_witness(&IntType::usize()),
+        ir::Value::EnumTag,
+        vec![scrut_slot.clone()],
+        span,
+    );
+    let result_slot = fb.instr(
+        result.clone(),
+        result_witness,
+        ir::Value::Undefined,
+        vec![],
+        span,
+    );
+    let result_ptr = fb.instr(
+        Type::ptr(result.clone(), span),
+        pointer_witness(),
+        ir::Value::Ref,
+        vec![result_slot.clone()],
+        span,
+    );
+    // Variant index for each arm; None = wildcard or mistyped (typing rejects those).
+    let mut arm_variant: Vec<Option<usize>> = Vec::with_capacity(arms.len());
+    for (pat, _) in arms.iter() {
+        arm_variant.push(match classify_arm(pat, &en) {
+            ArmKind::Variant(i) => Some(i),
+            _ => None,
+        });
+    }
+    let num_variants = en.variants.len();
+    let trap_branch = fb.create_block();
+    let finally_branch = fb.create_block();
+    let mut branch_for_variant: Vec<_> = Vec::with_capacity(num_variants);
+    // First pass: create a block per arm that has a concrete variant.
+    let mut arm_block_ids: Vec<Option<crate::ir::BlockId>> = vec![None; arms.len()];
+    for (i, variant) in arm_variant.iter().enumerate() {
+        if variant.is_some() {
+            let id = fb.create_block();
+            arm_block_ids[i] = Some(id);
+        }
+    }
+    // Wildcard arm (if any): first Var pattern covers all missing variants.
+    let wildcard_idx = arm_variant.iter().position(Option::is_none);
+    let wildcard_block = wildcard_idx.map(|_| fb.create_block());
+    for (variant_idx, variant_def) in en.variants.iter().enumerate() {
+        // Never-payload variants trap even if an arm names them.
+        let mut payload = variant_def.payload.clone();
+        for field in payload.iter_mut() {
+            sub.typ(field);
+        }
+        let is_never = payload.iter().any(Type::contains_never);
+        if is_never {
+            branch_for_variant.push(trap_branch);
+            continue;
+        }
+        // Arm naming this variant?
+        if let Some((arm_i, _)) = arm_variant
+            .iter()
+            .enumerate()
+            .find(|(_, v)| **v == Some(variant_idx))
+        {
+            branch_for_variant.push(arm_block_ids[arm_i].unwrap());
+        } else if let Some(wild) = wildcard_block {
+            branch_for_variant.push(wild);
+        } else {
+            branch_for_variant.push(trap_branch);
+        }
+    }
+    fb.end_block(ir::End::Switch {
+        slot: tag_slot,
+        branches: branch_for_variant,
+        default: trap_branch,
+        span,
+    });
+    // Trap block: unreachable.
+    fb.start_block(trap_branch);
+    fb.instr(
+        Type::unit(span),
+        unit_witness(),
+        ir::Value::Unreachable,
+        vec![],
+        span,
+    );
+    fb.end_block(ir::End::Jump(finally_branch, span));
+    // Arm blocks.
+    for (arm_i, (pat, body)) in arms.iter().enumerate() {
+        let block = if arm_variant[arm_i].is_some() {
+            arm_block_ids[arm_i].unwrap()
+        } else {
+            // Wildcard arm uses its own block (also serves missing variants).
+            wildcard_block.unwrap()
+        };
+        // Invariant: at most one arm lowers into the shared wildcard block.
+        // Tag dispatch sends each missing variant there, so the first
+        // wildcard arm wins and later ones are dead by construction.
+        if arm_i != wildcard_idx.unwrap_or(usize::MAX) && arm_variant[arm_i].is_none() {
+            continue;
+        }
+        fb.start_block(block);
+        let mut inner = env.clone();
+        lower_arm_body(
+            pat,
+            &en,
+            &scrut_slot,
+            &union,
+            body,
+            &result_ptr,
+            finally_branch,
+            fb,
+            &mut inner,
+            global,
+            span,
+        );
+    }
+    fb.start_block(finally_branch);
+    result_slot
+}
+
+#[allow(clippy::too_many_arguments)]
+fn lower_arm_body(
+    pat: &ast::Pattern,
+    en: &crate::ast::Enum,
+    scrut_slot: &ir::Slot,
+    union: &ir::Witness,
+    body: &ast::Expr,
+    result_ptr: &ir::Slot,
+    finally_branch: crate::ir::BlockId,
+    fb: &mut FuncBuilder,
+    env: &mut Env,
+    global: &Global,
+    span: Span,
+) {
+    match classify_arm(pat, en) {
+        ArmKind::Variant(i) => {
+            bind_enum_payload(
+                en,
+                i,
+                variant_elems(pat),
+                scrut_slot,
+                union,
+                fb,
+                env,
+                global,
+                span,
+            );
+        }
+        ArmKind::Wildcard => {
+            if let ast::Pattern::Var(name, _) = pat
+                && name != "_"
+            {
+                env.set_var(name.clone(), scrut_slot.clone());
+            }
+        }
+        ArmKind::Other => {
+            // Typed as a struct or tuple: plain field gets.
+            bind_pattern(pat, scrut_slot.clone(), fb, env, global);
+        }
+    }
+    let body_slot = lower_expr(body, fb, env, global);
+    fb.instr(
+        Type::unit(span),
+        unit_witness(),
+        ir::Value::Store,
+        vec![result_ptr.clone(), body_slot],
+        span,
+    );
+    fb.end_block(ir::End::Jump(finally_branch, span));
+}
+
+// Payload subpatterns of a variant arm in either spelling. Call only after
+// classify_arm returned Variant, so the catch-all is unreachable.
+fn variant_elems(pat: &ast::Pattern) -> &[ast::Pattern] {
+    match pat {
+        ast::Pattern::Enum(_, _, elems, _, _) | ast::Pattern::Struct(_, elems, _, _) => elems,
+        _ => unreachable!(),
+    }
+}
+
+// Bind an enum variant's payload subpatterns: substitute generics, materialize
+// the union payload as one slot (field type or tuple), then bind each element.
+// Shared by match arms and irrefutable let binding.
+#[allow(clippy::too_many_arguments)]
+fn bind_enum_payload(
+    en: &crate::ast::Enum,
+    variant_idx: usize,
+    elems: &[ast::Pattern],
+    scrut_slot: &ir::Slot,
+    union: &ir::Witness,
+    fb: &mut FuncBuilder,
+    env: &mut Env,
+    global: &Global,
+    span: Span,
+) {
+    let mut sub = Sub::default();
+    for (param, arg) in en.generics.iter().zip(scrut_slot.1.children.iter()) {
+        sub.set_generic(param.clone(), arg.clone());
+    }
+    let mut payload: Vec<Type> = en.variants[variant_idx].payload.clone();
+    for field in payload.iter_mut() {
+        sub.typ(field);
+    }
+    if payload.is_empty() {
+        return;
+    }
+    if payload.len() == 1 {
+        let field_type = payload.into_iter().next().unwrap();
+        let field_witness = lower_witness(&field_type, fb, env, global);
+        let field_slot = fb.instr(
+            field_type,
+            field_witness,
+            ir::Value::EnumPayload {
+                union: union.clone(),
+            },
+            vec![scrut_slot.clone()],
+            span,
+        );
+        bind_pattern(&elems[0], field_slot, fb, env, global);
+        return;
+    }
+    let tuple_type = Type {
+        kind: TypeKind::Tuple,
+        span,
+        children: payload.clone(),
+    };
+    let tuple_witness = {
+        let fields: Vec<_> = payload
+            .iter()
+            .map(|field| lower_witness(field, fb, env, global))
+            .collect();
+        struct_witness(fields, fb, span)
+    };
+    let tuple_slot = fb.instr(
+        tuple_type,
+        tuple_witness,
+        ir::Value::EnumPayload {
+            union: union.clone(),
+        },
+        vec![scrut_slot.clone()],
+        span,
+    );
+    let witnesses: Vec<_> = payload
+        .iter()
+        .map(|field| lower_witness(field, fb, env, global))
+        .collect();
+    for (i, sub_pat) in elems.iter().enumerate() {
+        let field_type = payload[i].clone();
+        let field_witness = lower_witness(&field_type, fb, env, global);
+        let field_slot = fb.instr(
+            field_type,
+            field_witness,
+            ir::Value::FieldGet(i, witnesses.clone()),
+            vec![tuple_slot.clone()],
+            span,
+        );
+        bind_pattern(sub_pat, field_slot, fb, env, global);
     }
 }
 
@@ -736,9 +1246,13 @@ fn lower_witness(typ: &Type, fb: &mut FuncBuilder, env: &Env, global: &Global) -
             struct_witness(fields, fb, span)
         }
         TypeKind::Named(path, name) => {
-            let field_witnesses =
-                field_witnesses(&typ.children, path, name, fb, env, global, typ.span);
-            struct_witness(field_witnesses, fb, span)
+            if global.get_struct(path, name).is_ok() {
+                let field_witnesses =
+                    field_witnesses(&typ.children, path, name, fb, env, global, typ.span);
+                struct_witness(field_witnesses, fb, span)
+            } else {
+                lower_enum_witness(typ, fb, env, global)
+            }
         }
         TypeKind::Primitive(prim) => match prim {
             ast::Prim::Int(int_type) => ir::Witness::Static {
@@ -1106,6 +1620,7 @@ fn lower_lvalue_ref(
         | ast::Expr::Call(..)
         | ast::Expr::Array(..)
         | ast::Expr::Tuple(..)
+        | ast::Expr::Match(..)
         | ast::Expr::Any(..)
         | ast::Expr::Block(..) => unreachable!(),
     }

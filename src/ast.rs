@@ -53,6 +53,7 @@ impl Hash for Path {
 #[derive(Clone, Debug)]
 pub struct Module {
     pub structs: HashMap<String, Struct>,
+    pub enums: HashMap<String, Enum>,
     pub funcs: HashMap<String, Func>,
     // Wired in module resolution PR.
     #[allow(dead_code)]
@@ -68,6 +69,24 @@ pub struct Struct {
     // Wired in module resolution PR.
     #[allow(dead_code)]
     pub is_pub: bool,
+}
+
+#[derive(Clone, Debug)]
+#[allow(dead_code)]
+pub struct Enum {
+    pub name: String,
+    pub generics: Vec<String>,
+    pub variants: Vec<EnumVariant>,
+    pub span: Span,
+    pub is_pub: bool,
+}
+
+#[derive(Clone, Debug)]
+#[allow(dead_code)]
+pub struct EnumVariant {
+    pub name: String,
+    pub payload: Vec<Type>,
+    pub span: Span,
 }
 
 #[derive(Clone, Debug)]
@@ -311,6 +330,13 @@ impl Type {
         }
     }
 
+    pub fn contains_never(&self) -> bool {
+        if matches!(&self.kind, TypeKind::Primitive(Prim::Never)) {
+            return true;
+        }
+        self.children.iter().any(Type::contains_never)
+    }
+
     pub fn int(typ: IntType, span: Span) -> Self {
         Self {
             kind: TypeKind::Primitive(Prim::Int(typ)),
@@ -406,6 +432,7 @@ pub enum Expr {
     Call(Box<Expr>, Vec<Expr>, Option<(Type, Vec<Type>)>, Span),
     Block(Vec<Stmt>, Option<Box<Expr>>, Span),
     Field(Box<Expr>, String, Option<(Type, usize)>, Span),
+    Match(Box<Expr>, Vec<(Pattern, Expr)>, Option<Type>, Span),
     Array(usize, Option<Vec<Expr>>, Option<Type>, Span),
     Tuple(Vec<Expr>, Option<Type>, Span),
     Any(Box<Expr>, Option<AnyMeta>, Span),
@@ -418,10 +445,12 @@ pub struct AnyMeta {
 }
 
 #[derive(Clone, Debug)]
+#[allow(dead_code)]
 pub enum Pattern {
     Var(String, Span),
     Tuple(Vec<Pattern>, bool, Span),
     Struct(String, Vec<Pattern>, bool, Span),
+    Enum(Path, String, Vec<Pattern>, bool, Span),
 }
 
 #[derive(Clone, Debug)]
@@ -449,6 +478,7 @@ impl Expr {
             }
             Expr::Array(_, _, elem_type, span) => Type::slice(elem_type.clone().unwrap(), *span),
             Expr::Tuple(_, typ, _) => typ.clone().unwrap(),
+            Expr::Match(_, _, typ, _) => typ.clone().unwrap(),
             Expr::Any(_, meta, _) => meta.as_ref().unwrap().result.clone(),
         }
     }
@@ -463,6 +493,7 @@ impl Expr {
             | Expr::Field(_, _, _, span)
             | Expr::Array(_, _, _, span)
             | Expr::Tuple(_, _, span)
+            | Expr::Match(_, _, _, span)
             | Expr::Any(_, _, span) => *span,
             Expr::Literal(literal, _) => match literal {
                 Literal::Bool(_, span) | Literal::Number(_, span) | Literal::Unit(span) => *span,
