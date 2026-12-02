@@ -1005,9 +1005,9 @@ fn lower_match(
     // Wildcard arm (if any): first Var pattern covers all missing variants.
     let wildcard_idx = arm_variant.iter().position(Option::is_none);
     let wildcard_block = wildcard_idx.map(|_| fb.create_block());
-    for variant_idx in 0..num_variants {
+    for (variant_idx, variant_def) in en.variants.iter().enumerate() {
         // Never-payload variants trap even if an arm names them.
-        let mut payload = en.variants[variant_idx].payload.clone();
+        let mut payload = variant_def.payload.clone();
         for field in payload.iter_mut() {
             sub.typ(field);
         }
