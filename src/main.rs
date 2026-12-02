@@ -1,4 +1,9 @@
-use std::{collections::HashMap, fs, process::Command};
+use std::{
+    collections::HashMap,
+    env, fs,
+    path::{Path as FsPath, PathBuf},
+    process::Command,
+};
 
 use crate::{
     ast::{Module, Path, Span},
@@ -23,14 +28,119 @@ mod typing;
 
 #[derive(Default)]
 struct Config {
-    /// Parse the input and display the parsed IR
     parse: bool,
-    /// Type check the input and display the typed IR
     type_check: bool,
-    /// Lower the input and display the lowered IR
     lower: bool,
-    /// Emit the input as LLVM IR
     emit: bool,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Subcommand {
+    Build,
+    Run,
+}
+
+struct Cli {
+    subcommand: Subcommand,
+    config: Config,
+    output: Option<PathBuf>,
+    files: Vec<PathBuf>,
+    program_args: Vec<String>,
+    help: bool,
+}
+
+fn usage() -> &'static str {
+    "usage: khaki build [options] [files...]\n\
+       khaki run [options] [files...] [-- args...]\n\
+\n\
+       with no files, finds khaki.toml upwards and builds the package.\n\
+       one module per file: factorial.khaki is module factorial.\n\
+\n\
+       options:\n\
+         -o, --output <path>  exe output path\n\
+         --parse              print parsed modules\n\
+         --typecheck          print typed modules\n\
+         --lower              print lowered IR\n\
+         --emit-llvm          print LLVM and skip clang\n\
+         -h, --help           print this help"
+}
+
+fn parse_args(args: &[String]) -> Result<Cli, String> {
+    if args.len() < 2 {
+        return Err("expected build or run".into());
+    }
+    if args[1] == "-h" || args[1] == "--help" {
+        return Ok(Cli {
+            subcommand: Subcommand::Build,
+            config: Config::default(),
+            output: None,
+            files: Vec::new(),
+            program_args: Vec::new(),
+            help: true,
+        });
+    }
+    let subcommand = match args[1].as_str() {
+        "build" => Subcommand::Build,
+        "run" => Subcommand::Run,
+        other => return Err(format!("unknown subcommand {other}")),
+    };
+    let mut config = Config::default();
+    let mut output = None;
+    let mut files = Vec::new();
+    let mut program_args = Vec::new();
+    let mut seen_dashdash = false;
+    let mut i = 2;
+    while i < args.len() {
+        let arg = &args[i];
+        if seen_dashdash {
+            if subcommand == Subcommand::Run {
+                program_args.push(arg.clone());
+            } else {
+                files.push(PathBuf::from(arg));
+            }
+            i += 1;
+            continue;
+        }
+        if arg == "--" {
+            seen_dashdash = true;
+            i += 1;
+            continue;
+        }
+        if arg == "-o" || arg == "--output" {
+            i += 1;
+            let path = args.get(i).ok_or("--output needs a path".to_string())?;
+            output = Some(PathBuf::from(path));
+            i += 1;
+            continue;
+        }
+        match arg.as_str() {
+            "--parse" => config.parse = true,
+            "--typecheck" | "--type-check" => config.type_check = true,
+            "--lower" => config.lower = true,
+            "--emit-llvm" | "--emit" => config.emit = true,
+            "-h" | "--help" => {
+                return Ok(Cli {
+                    subcommand,
+                    config,
+                    output,
+                    files,
+                    program_args,
+                    help: true,
+                });
+            }
+            _ if arg.starts_with('-') => return Err(format!("unknown flag {arg}")),
+            _ => files.push(PathBuf::from(arg)),
+        }
+        i += 1;
+    }
+    Ok(Cli {
+        subcommand,
+        config,
+        output,
+        files,
+        program_args,
+        help: false,
+    })
 }
 
 const STD_SLICE_SRC: &str = include_str!("../std/src/slice.khaki");
@@ -41,6 +151,9 @@ fn load_std_into(sources: &mut Vec<String>, map: &mut HashMap<Vec<String>, Modul
         (vec!["std".to_owned(), "slice".to_owned()], STD_SLICE_SRC),
         (vec!["std".to_owned(), "mem".to_owned()], STD_MEM_SRC),
     ] {
+        if map.contains_key(&path) {
+            continue;
+        }
         let file_id = sources.len();
         sources.push(text.to_owned());
         let tokens = scan_program(text).expect("std source scans");
@@ -50,6 +163,86 @@ fn load_std_into(sources: &mut Vec<String>, map: &mut HashMap<Vec<String>, Modul
     }
 }
 
+/// Shared pipeline without filesystem or clang, so unit tests stay light.
+/// Returns the LLVM text, or None when a dump flag already printed.
+fn check_and_emit(
+    modules: &mut HashMap<Vec<String>, Module>,
+    config: &Config,
+) -> Result<Option<String>, Vec<(String, Span)>> {
+    let span = Span::new(0, 0, 0);
+    for (path, module) in modules.iter_mut() {
+        derive_constructors(Path::new(path.clone(), span), module);
+    }
+    derive_cor_structs(modules);
+    let global = type_program(modules).map_err(|errors| {
+        errors
+            .into_iter()
+            .map(|e| (e.to_string(), e.span()))
+            .collect::<Vec<_>>()
+    })?;
+    if config.type_check {
+        println!("{modules:#?}");
+        return Ok(None);
+    }
+    let mains = modules
+        .values()
+        .filter(|m| m.funcs.contains_key("main"))
+        .count();
+    if mains == 0 {
+        return Err(vec![("no main function found".to_string(), span)]);
+    }
+    if mains > 1 {
+        return Err(vec![("multiple main functions found".to_string(), span)]);
+    }
+    let mut ir_map: HashMap<_, _> = modules
+        .iter()
+        .map(|(path, module)| (path.clone(), lower_module(module, &global)))
+        .collect();
+    decor(&mut ir_map, &global);
+    if config.lower {
+        println!("{ir_map:#?}");
+        return Ok(None);
+    }
+    let llvm_modules: Vec<_> = ir_map
+        .iter()
+        .map(|(path, module)| emit_module(path, module))
+        .collect();
+    let llvm = llvm_modules.join("\n") + "\n" + &emit_prelude();
+    if config.emit {
+        println!("{llvm}");
+        return Ok(None);
+    }
+    Ok(Some(llvm))
+}
+
+fn build_exe(llvm: &str, exe_path: &FsPath, ll_path: &FsPath) -> Result<(), String> {
+    for path in [exe_path, ll_path] {
+        if let Some(parent) = path.parent()
+            && !parent.as_os_str().is_empty()
+        {
+            fs::create_dir_all(parent).map_err(|e| format!("{}: {e}", parent.display()))?;
+        }
+    }
+    fs::write(ll_path, llvm).map_err(|e| format!("{}: {e}", ll_path.display()))?;
+    let output = Command::new("clang")
+        .args([
+            "-mllvm",
+            "-opaque-pointers",
+            &ll_path.to_string_lossy(),
+            "-o",
+            &exe_path.to_string_lossy(),
+        ])
+        .output()
+        .map_err(|e| format!("failed to run clang: {e}"))?;
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        return Err(format!("clang failed: {stderr}{stdout}"));
+    }
+    Ok(())
+}
+
+#[cfg(test)]
 fn compile_and_run(name: &str, source: &str, config: Config) -> Option<i32> {
     let file_id = 0;
     let tokens = scan_program(source).unwrap();
@@ -85,63 +278,24 @@ fn compile_and_run(name: &str, source: &str, config: Config) -> Option<i32> {
         return None;
     }
     let module = parse_result.unwrap();
-
     if config.parse {
-        dbg!(module);
+        println!("{module:#?}");
         return None;
     }
-
-    let span = Span::new(file_id, 0, 0);
     let mut sources = vec![source.to_owned()];
     let mut module_map = HashMap::from([(vec![], module)]);
     load_std_into(&mut sources, &mut module_map);
-    for (path, module) in module_map.iter_mut() {
-        derive_constructors(Path::new(path.clone(), span), module);
-    }
-    derive_cor_structs(&mut module_map);
-    let type_result = type_program(&mut module_map);
-    let global = match type_result {
-        Ok(type_result) => type_result,
+    let llvm = match check_and_emit(&mut module_map, &config) {
+        Ok(Some(llvm)) => llvm,
+        Ok(None) => return None,
         Err(errors) => {
-            print_errors(
-                &sources,
-                errors.iter().map(|e| (e.to_string(), e.span())).collect(),
-            );
+            print_errors(&sources, errors);
             return None;
         }
     };
-    if config.type_check {
-        dbg!(&module_map);
-        return None;
-    }
-    let mut ir_map: HashMap<_, _> = module_map
-        .iter()
-        .map(|(path, module)| (path.clone(), lower_module(module, &global)))
-        .collect();
-    println!("Before decor: {:?}", ir_map);
-    decor(&mut ir_map, &global);
-    println!("After decor: {:?}", ir_map);
-    if config.lower {
-        dbg!(ir_map);
-        return None;
-    }
-    let llvm_modules: Vec<_> = ir_map
-        .iter()
-        .map(|(path, module)| emit_module(path, module))
-        .collect();
-    let llvm = llvm_modules.join("\n") + "\n" + &emit_prelude();
-    if config.emit {
-        dbg!(llvm);
-        return None;
-    }
-    let exe_path = format!("./target/{name}");
-    let file_path = format!("./target/{name}.ll");
-    fs::write(&file_path, llvm).unwrap();
-    let clang_output = Command::new("clang")
-        .args(["-mllvm", "-opaque-pointers", &file_path, "-o", &exe_path])
-        .output()
-        .expect("Failed to run clang");
-    assert!(clang_output.status.success());
+    let exe_path = PathBuf::from(format!("./target/{name}"));
+    let ll_path = PathBuf::from(format!("./target/{name}.ll"));
+    build_exe(&llvm, &exe_path, &ll_path).expect("clang failed");
     let output = Command::new(&exe_path)
         .output()
         .expect("Failed to run compiler exe");
@@ -153,25 +307,102 @@ fn compile_and_run(name: &str, source: &str, config: Config) -> Option<i32> {
     )
 }
 
-fn main() {
-    let source = r#"
-    struct Pair[a, b] {
-        a: a
-        b: b
-    }
-    func first(p: Pair[x, y]): x = p.a
-    func main(): I32 = True
-    "#;
+type BuildInputs = (Vec<String>, HashMap<Vec<String>, Module>, PathBuf);
 
-    if let Some(result) = compile_and_run(
-        "main",
-        source,
-        Config {
-            ..Default::default()
-        },
-    ) {
-        println!("Exe result: {result}");
+fn load_inputs(cli: &Cli, cwd: &FsPath) -> Result<BuildInputs, String> {
+    if !cli.files.is_empty() {
+        let mut loaded = package::load_files(&cli.files)?;
+        load_std_into(&mut loaded.sources, &mut loaded.modules);
+        let stem = cli.files[0]
+            .file_stem()
+            .map(|s| s.to_string_lossy().into_owned())
+            .ok_or_else(|| "output needs a file name".to_string())?;
+        let exe = cli.output.clone().unwrap_or_else(|| cwd.join(stem));
+        return Ok((loaded.sources, loaded.modules, exe));
     }
+    let root = package::find_package_root(cwd)
+        .ok_or_else(|| "no files given and no khaki.toml found upwards".to_string())?;
+    let mut loaded = package::load_closure(&root)?;
+    load_std_into(&mut loaded.sources, &mut loaded.modules);
+    let manifest_text =
+        fs::read_to_string(root.join("khaki.toml")).map_err(|e| format!("khaki.toml: {e}"))?;
+    let manifest = package::parse_manifest(&manifest_text)?;
+    let exe = cli
+        .output
+        .clone()
+        .unwrap_or_else(|| root.join("target").join(&manifest.name));
+    Ok((loaded.sources, loaded.modules, exe))
+}
+
+fn real_main() -> i32 {
+    let raw: Vec<String> = env::args().collect();
+    let cli = match parse_args(&raw) {
+        Ok(cli) => cli,
+        Err(error) => {
+            eprintln!("{error}\n{}", usage());
+            return 2;
+        }
+    };
+    if cli.help {
+        println!("{}", usage());
+        return 0;
+    }
+    let cwd = match env::current_dir() {
+        Ok(cwd) => cwd,
+        Err(error) => {
+            eprintln!("cannot read cwd: {error}");
+            return 1;
+        }
+    };
+    let (sources, mut modules, exe_path) = match load_inputs(&cli, &cwd) {
+        Ok(inputs) => inputs,
+        Err(error) => {
+            eprintln!("{error}");
+            return 1;
+        }
+    };
+    if cli.config.parse {
+        println!("{modules:#?}");
+        return 0;
+    }
+    let llvm = match check_and_emit(&mut modules, &cli.config) {
+        Ok(Some(llvm)) => llvm,
+        Ok(None) => return 0,
+        Err(errors) => {
+            print_errors(&sources, errors);
+            return 1;
+        }
+    };
+    let is_package = cli.files.is_empty();
+    let (exe_path, ll_path) = if cli.subcommand == Subcommand::Run && !is_package {
+        let stem = exe_path
+            .file_name()
+            .map_or_else(|| "khaki-run".into(), |s| s.to_string_lossy().into_owned());
+        let temp = env::temp_dir().join(format!("khaki-run-{}-{stem}", std::process::id()));
+        let ll = temp.with_extension("ll");
+        (temp, ll)
+    } else {
+        let ll = exe_path.with_extension("ll");
+        (exe_path, ll)
+    };
+    if let Err(error) = build_exe(&llvm, &exe_path, &ll_path) {
+        eprintln!("{error}");
+        return 1;
+    }
+    if cli.subcommand == Subcommand::Build {
+        return 0;
+    }
+    match Command::new(&exe_path).args(&cli.program_args).status() {
+        Ok(status) => status.code().unwrap_or(1),
+        Err(error) => {
+            eprintln!("failed to run {}: {error}", exe_path.display());
+            1
+        }
+    }
+}
+
+fn main() {
+    std::process::exit(real_main());
 }
 
 #[cfg(test)]
@@ -193,32 +424,10 @@ mod tests {
             texts.push(source.to_string());
         }
         crate::load_std_into(&mut texts, &mut module_map);
-        let span = Span::new(0, 0, 0);
-        for (path, module) in module_map.iter_mut() {
-            derive_constructors(Path::new(path.clone(), span), module);
-        }
-        derive_cor_structs(&mut module_map);
-        let global = type_program(&mut module_map).ok()?;
-        let mut ir_map: std::collections::HashMap<_, _> = module_map
-            .iter()
-            .map(|(path, module)| (path.clone(), lower_module(module, &global)))
-            .collect();
-        decor(&mut ir_map, &global);
-        let llvm = ir_map
-            .iter()
-            .map(|(path, module)| emit_module(path, module))
-            .collect::<Vec<_>>()
-            .join("\n")
-            + "\n"
-            + &emit_prelude();
-        let exe_path = format!("./target/{name}");
-        let file_path = format!("./target/{name}.ll");
-        fs::write(&file_path, llvm).unwrap();
-        let clang_output = Command::new("clang")
-            .args(["-mllvm", "-opaque-pointers", &file_path, "-o", &exe_path])
-            .output()
-            .expect("Failed to run clang");
-        assert!(clang_output.status.success());
+        let llvm = crate::check_and_emit(&mut module_map, &crate::Config::default()).ok()??;
+        let exe_path = PathBuf::from(format!("./target/{name}"));
+        let ll_path = PathBuf::from(format!("./target/{name}.ll"));
+        crate::build_exe(&llvm, &exe_path, &ll_path).expect("clang failed");
         let output = Command::new(&exe_path)
             .output()
             .expect("Failed to run compiler exe");
@@ -228,6 +437,76 @@ mod tests {
                 .code()
                 .expect("Compiled exe likely segfaulted"),
         )
+    }
+
+    #[test]
+    fn cli_parses_build_files_and_output() {
+        let args = vec![
+            "khaki".to_string(),
+            "build".to_string(),
+            "-o".to_string(),
+            "out".to_string(),
+            "main.khaki".to_string(),
+        ];
+        let cli = crate::parse_args(&args).unwrap();
+        assert!(matches!(cli.subcommand, crate::Subcommand::Build));
+        assert_eq!(cli.output, Some(PathBuf::from("out")));
+        assert_eq!(cli.files, vec![PathBuf::from("main.khaki")]);
+    }
+
+    #[test]
+    fn cli_run_splits_program_args() {
+        let args = vec![
+            "khaki".to_string(),
+            "run".to_string(),
+            "main.khaki".to_string(),
+            "--".to_string(),
+            "hello".to_string(),
+        ];
+        let cli = crate::parse_args(&args).unwrap();
+        assert!(matches!(cli.subcommand, crate::Subcommand::Run));
+        assert_eq!(cli.files, vec![PathBuf::from("main.khaki")]);
+        assert_eq!(cli.program_args, vec!["hello".to_string()]);
+    }
+
+    #[test]
+    fn cli_rejects_unknown_flag() {
+        let args = vec![
+            "khaki".to_string(),
+            "build".to_string(),
+            "--nope".to_string(),
+        ];
+        assert!(crate::parse_args(&args).is_err());
+    }
+
+    #[test]
+    fn pipeline_builds_llvm_without_clang() {
+        let mut sources = vec!["func main(): I32 = 3".to_string()];
+        let tokens = scan_program(&sources[0]).unwrap();
+        let module = parse_program(&sources[0], &tokens, 0).unwrap();
+        let mut modules = HashMap::from([(vec![], module)]);
+        crate::load_std_into(&mut sources, &mut modules);
+        let llvm = crate::check_and_emit(&mut modules, &crate::Config::default())
+            .unwrap()
+            .unwrap();
+        assert!(llvm.contains("define i32 @main()"));
+    }
+
+    #[test]
+    fn pipeline_rejects_second_main() {
+        let mut sources = Vec::new();
+        let mut modules = HashMap::new();
+        for (path, text) in [
+            (vec!["a".to_string()], "func main(): I32 = 1"),
+            (vec!["b".to_string()], "func main(): I32 = 2"),
+        ] {
+            let id = sources.len();
+            sources.push(text.to_string());
+            let tokens = scan_program(text).unwrap();
+            modules.insert(path, parse_program(text, &tokens, id).unwrap());
+        }
+        crate::load_std_into(&mut sources, &mut modules);
+        assert!(crate::check_and_emit(&mut modules, &crate::Config::default()).is_err());
     }
 
     #[test]

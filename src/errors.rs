@@ -19,6 +19,6 @@ pub fn print_errors(sources: &[String], errors: Vec<(String, Span)>) {
                 .label(error)
         }));
         let report = Level::ERROR.primary_title("Khaki Error").element(s);
-        println!("{}", Renderer::styled().render(&[report]));
+        eprintln!("{}", Renderer::styled().render(&[report]));
     }
 }
