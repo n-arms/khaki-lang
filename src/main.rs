@@ -1806,4 +1806,59 @@ mod tests {
             .is_none()
         )
     }
+
+    #[test]
+    fn local_struct_shadows_import() {
+        assert_eq!(
+            compile_and_run_modules(
+                "local_shadow_struct",
+                vec![(
+                    vec![],
+                    "use std::slice::Slice; struct Slice { x: I32 } func main(): I32 = Slice(3).x",
+                ),],
+            )
+            .unwrap(),
+            3
+        )
+    }
+
+    #[test]
+    fn local_func_shadows_import() {
+        assert_eq!(
+            compile_and_run(
+                "local_shadow_func",
+                r#"
+                use std::mem::size_of;
+                func size_of(x: I32): I32 = x + 1
+                func main(): I32 = size_of(3)
+            "#,
+                Config::default()
+            ),
+            4
+        )
+    }
+
+    #[test]
+    fn array_sugar_needs_no_slice_import() {
+        assert_eq!(
+            compile_and_run(
+                "array_no_import",
+                "func main(): I32 = { let x = [] { 7, 8 }; x[1] }",
+                Config::default()
+            ),
+            8
+        )
+    }
+
+    #[test]
+    fn bare_slice_param_needs_import() {
+        assert!(
+            crate::compile_and_run(
+                "bare_slice_param",
+                "func get(x: Slice[I32]): I32 = x[0] func main(): I32 = 0",
+                Config::default()
+            )
+            .is_none()
+        )
+    }
 }

@@ -198,8 +198,7 @@ pub fn infer_expr(
                     )?;
                     if let TypeKind::Named(path, name) = &arg_type.kind
                         && name == "Slice"
-                        && (path.path.is_empty()
-                            || path.path == vec!["std".to_owned(), "slice".to_owned()])
+                        && path.path == vec!["std".to_owned(), "slice".to_owned()]
                     {
                         *typ = Some(arg_type.children[0].clone());
                         return Ok(());

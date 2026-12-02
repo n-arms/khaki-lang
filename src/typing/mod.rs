@@ -124,16 +124,19 @@ fn resolve_named(global: &Global, current: &Path, uses: &Uses, path: &mut Path, 
     if !path.path.is_empty() {
         return;
     }
-    if let Some((module, item)) = uses.get(name) {
-        path.path = module.clone();
-        let _ = item;
-        return;
-    }
-    if !current.path.is_empty() {
+    // Local definitions shadow imports, qualified paths bypass both.
+    // Probe even for the root module so a local keeps the empty path
+    // and `lookup_bare_func` finds it before the import.
+    {
         let probe = Path::new(current.path.clone(), path.span);
         if global.get_struct(&probe, name).is_ok() || global.get_func(&probe, name).is_ok() {
             path.path = current.path.clone();
+            return;
         }
+    }
+    if let Some((module, item)) = uses.get(name) {
+        path.path = module.clone();
+        let _ = item;
     }
 }
 

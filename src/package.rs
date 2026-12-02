@@ -167,6 +167,9 @@ pub fn load_closure(root: &FsPath) -> Result<Loaded, LoadError> {
         let manifest_text = fs::read_to_string(canonical.join("khaki.toml"))
             .map_err(|e| format!("{}/khaki.toml: {e}", canonical.display()))?;
         let manifest = parse_manifest(&manifest_text).map_err(|e| format!("khaki.toml: {e}"))?;
+        if manifest.name == "std" {
+            return Err("package name `std` is reserved".to_owned().into());
+        }
         for (_, dep) in &manifest.deps {
             queue.push_back(canonical.join(dep));
         }
@@ -209,6 +212,9 @@ pub fn module_path_for_file(file: &FsPath) -> Result<Vec<String>, String> {
         .ok_or_else(|| format!("{} has no file name", file.display()))?;
     if stem.is_empty() {
         return Err(format!("{} has no file name", file.display()));
+    }
+    if stem == "std" {
+        return Err(format!("{}: file name `std` is reserved", file.display()));
     }
     Ok(vec![stem])
 }
@@ -355,6 +361,21 @@ mod tests {
             vec!["factorial".to_string()]
         );
         assert!(module_path_for_file(std::path::Path::new("main.txt")).is_err());
+    }
+
+    #[test]
+    fn rejects_std_package_name() {
+        write_pkg(
+            "std-pkg",
+            "name = \"std\"\n",
+            vec![("src/main.khaki", "func main(): I32 = 0")],
+        );
+        assert!(load_closure(&pkg_dir("std-pkg")).is_err());
+    }
+
+    #[test]
+    fn rejects_std_file_stem() {
+        assert!(module_path_for_file(std::path::Path::new("std.khaki")).is_err());
     }
 
     #[test]
