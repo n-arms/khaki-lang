@@ -497,6 +497,9 @@ fn lower_expr(expr: &ast::Expr, fb: &mut FuncBuilder, env: &mut Env, global: &Gl
                 *span,
             )
         }
+        ast::Expr::Match(..) => {
+            unreachable!("enum lowering in 50")
+        }
         ast::Expr::Array(size, elems, elem_type, span) => {
             let elem_slots = elems
                 .iter()
@@ -647,6 +650,9 @@ fn bind_pattern(
                 );
                 bind_pattern(sub_pat, field_slot, fb, env, global);
             }
+        }
+        ast::Pattern::Enum(..) => {
+            unreachable!("enum lowering in 50")
         }
     }
 }
@@ -1106,6 +1112,7 @@ fn lower_lvalue_ref(
         | ast::Expr::Call(..)
         | ast::Expr::Array(..)
         | ast::Expr::Tuple(..)
+        | ast::Expr::Match(..)
         | ast::Expr::Any(..)
         | ast::Expr::Block(..) => unreachable!(),
     }

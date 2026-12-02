@@ -146,6 +146,15 @@ impl Sub {
                     self.typ(typ);
                 }
             }
+            Expr::Match(scrut, arms, typ, _) => {
+                self.expr(scrut);
+                for (_, body) in arms {
+                    self.expr(body);
+                }
+                if let Some(typ) = typ {
+                    self.typ(typ);
+                }
+            }
             Expr::Array(_, elems, elem_type, _) => {
                 for elem in elems.iter_mut().flatten() {
                     self.expr(elem);

@@ -27,7 +27,9 @@ fn check_dup(pat: &Pattern, seen: &mut HashSet<String>) -> Result<(), Error> {
             }
             Ok(())
         }
-        Pattern::Tuple(elems, _, _) | Pattern::Struct(_, elems, _, _) => {
+        Pattern::Tuple(elems, _, _)
+        | Pattern::Struct(_, elems, _, _)
+        | Pattern::Enum(_, _, elems, _, _) => {
             for sub in elems {
                 check_dup(sub, seen)?;
             }
@@ -46,6 +48,7 @@ pub fn bind_pattern(
     scope: &mut Scope,
 ) -> Result<(), Error> {
     match pat {
+        Pattern::Enum(..) => Err(Error::UnknownName("enum".into(), typ.span)),
         Pattern::Var(name, _) => {
             if name != "_" {
                 scope.set_var(name.clone(), typ);

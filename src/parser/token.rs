@@ -56,6 +56,10 @@ pub enum TokenKind {
     While,
     #[token("struct")]
     Struct,
+    #[token("enum")]
+    Enum,
+    #[token("match")]
+    Match,
     #[token("True")]
     True,
     #[token("False")]
@@ -106,6 +110,8 @@ pub enum TokenKind {
     LessThan,
     #[token("<=")]
     LessEqual,
+    #[token("=>")]
+    FatArrow,
     #[token("==")]
     DoubleEquals,
     #[token("!=")]
@@ -144,6 +150,9 @@ impl fmt::Display for TokenKind {
             TokenKind::Else => write!(f, "else"),
             TokenKind::While => write!(f, "while"),
             TokenKind::Struct => write!(f, "struct"),
+            TokenKind::Enum => write!(f, "enum"),
+            TokenKind::Match => write!(f, "match"),
+            TokenKind::FatArrow => write!(f, "=>"),
             TokenKind::True => write!(f, "True"),
             TokenKind::False => write!(f, "False"),
             TokenKind::Bang => write!(f, "!"),

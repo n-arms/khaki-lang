@@ -156,6 +156,13 @@ fn resolve_module(global: &Global, current: &Path, uses: &Uses, module: &mut Mod
             resolve_type(global, current, uses, field);
         }
     }
+    for en in module.enums.values_mut() {
+        for variant in en.variants.iter_mut() {
+            for payload in variant.payload.iter_mut() {
+                resolve_type(global, current, uses, payload);
+            }
+        }
+    }
     for func in module.funcs.values_mut() {
         for (_, typ) in &mut func.args {
             resolve_type(global, current, uses, typ);
@@ -209,6 +216,15 @@ fn resolve_expr_types(global: &Global, current: &Path, uses: &Uses, expr: &mut E
         Expr::Tuple(elems, typ, _) => {
             for elem in elems {
                 resolve_expr_types(global, current, uses, elem);
+            }
+            if let Some(typ) = typ {
+                resolve_type(global, current, uses, typ);
+            }
+        }
+        Expr::Match(scrut, arms, typ, _) => {
+            resolve_expr_types(global, current, uses, scrut);
+            for (_, body) in arms {
+                resolve_expr_types(global, current, uses, body);
             }
             if let Some(typ) = typ {
                 resolve_type(global, current, uses, typ);

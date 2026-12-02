@@ -16,8 +16,8 @@ use std::sync::LazyLock;
 
 use crate::{
     ast::{
-        Arith, Cmp, Expr, FileId, Func, IntType, Literal, Logic, Module, Op, Path, Pattern, Span,
-        Stmt, Struct, Type, TypeKind, constructor_name,
+        Arith, Cmp, Enum, EnumVariant, Expr, FileId, Func, IntType, Literal, Logic, Module, Op,
+        Path, Pattern, Span, Stmt, Struct, Type, TypeKind, constructor_name,
     },
     parser::token::TokenKind,
 };
@@ -301,6 +301,44 @@ fn module<'a, I: Input<'a, Token = TokenKind, Span = SimpleSpan>>(
                     }
                 });
 
+            let path_elem_ctor = name(input).or(upper_name(input));
+            // Parse `P1::P2::Enum::Variant` as a full path, then split off the
+            // last two UpperNames as enum + variant. Case-check via first char
+            // since both Name and UpperName produce Strings.
+            let enum_ctor = path_elem_ctor
+                .clone()
+                .then(
+                    just(TokenKind::DoubleColon)
+                        .ignore_then(path_elem_ctor.clone())
+                        .repeated()
+                        .at_least(1)
+                        .collect::<Vec<_>>(),
+                )
+                .try_map_with(move |(first, mut rest), e| {
+                    rest.insert(0, first);
+                    if rest.len() < 2 {
+                        return Err(Rich::custom(e.span(), "expected Enum::Variant".to_string()));
+                    }
+                    let variant = rest.pop().unwrap();
+                    let enum_name = rest.pop().unwrap();
+                    let is_upper = |s: &String| s.chars().next().is_some_and(char::is_uppercase);
+                    if !is_upper(&enum_name) || !is_upper(&variant) {
+                        return Err(Rich::custom(e.span(), "expected Enum::Variant".to_string()));
+                    }
+                    Ok(Expr::Func(
+                        Path::new(
+                            {
+                                let mut path = rest;
+                                path.push(enum_name);
+                                path
+                            },
+                            get_span(e, file_id),
+                        ),
+                        variant,
+                        None,
+                        get_span(e, file_id),
+                    ))
+                });
             let array_literal = just(TokenKind::LeftSquare)
                 .ignore_then(num(input).or_not())
                 .then_ignore(just(TokenKind::RightSquare))
@@ -371,15 +409,35 @@ fn module<'a, I: Input<'a, Token = TokenKind, Span = SimpleSpan>>(
                 .or_not()
                 .map(|o| o.unwrap_or((Vec::new(), false)))
                 .delimited_by(just(TokenKind::LeftParen), just(TokenKind::RightParen));
-                let strukt = upper_name(input).then(struct_args).map_with(
+                let strukt = upper_name(input).then(struct_args.clone()).map_with(
                     move |(name, (elems, rest)), e| {
                         Pattern::Struct(name, elems, rest, get_span(e, file_id))
                     },
                 );
-                choice((strukt, tuple, var))
+                let path_elem_pat = name(input).or(upper_name(input));
+                let qualified_enum = path_elem_pat
+                    .then_ignore(just(TokenKind::DoubleColon))
+                    .repeated()
+                    .at_least(1)
+                    .collect::<Vec<_>>()
+                    .then(upper_name(input))
+                    .then(
+                        struct_args
+                            .clone()
+                            .or_not()
+                            .map(|o| o.unwrap_or((Vec::new(), false))),
+                    )
+                    .map_with(move |((mut prefix, variant), (elems, rest)), e| {
+                        let span = get_span(e, file_id);
+                        let enum_name = prefix.pop().unwrap();
+                        let mut path = prefix;
+                        path.push(enum_name);
+                        Pattern::Enum(Path::new(path, span), variant, elems, rest, span)
+                    });
+                choice((qualified_enum, strukt, tuple, var))
             });
             let let_stmt = just(TokenKind::Let)
-                .ignore_then(pattern)
+                .ignore_then(pattern.clone())
                 .then(just(TokenKind::Colon).ignore_then(typ.clone()).or_not())
                 .then_ignore(just(TokenKind::Equals))
                 .then(expr.clone())
@@ -434,6 +492,21 @@ fn module<'a, I: Input<'a, Token = TokenKind, Span = SimpleSpan>>(
                 .map_with(move |(cond, body), e| {
                     Expr::Op(Op::While, vec![cond, body], None, get_span(e, file_id))
                 });
+            let match_arm = pattern
+                .clone()
+                .then_ignore(just(TokenKind::FatArrow))
+                .then(expr.clone());
+            let match_arms = match_arm
+                .then_ignore(just(TokenKind::Comma).or_not())
+                .repeated()
+                .collect::<Vec<_>>()
+                .delimited_by(just(TokenKind::LeftBrace), just(TokenKind::RightBrace));
+            let _match = just(TokenKind::Match)
+                .ignore_then(expr.clone())
+                .then(match_arms)
+                .map_with(move |(scrut, arms), e| {
+                    Expr::Match(Box::new(scrut), arms, None, get_span(e, file_id))
+                });
             let parens = expr
                 .clone()
                 .delimited_by(just(TokenKind::LeftParen), just(TokenKind::RightParen));
@@ -454,11 +527,13 @@ fn module<'a, I: Input<'a, Token = TokenKind, Span = SimpleSpan>>(
             let _yield = just(TokenKind::Yield)
                 .map_with(move |_, e| Expr::Op(Op::Yield, vec![], None, get_span(e, file_id)));
             let base = literal
+                .or(enum_ctor)
                 .or(unqualified_constructor)
                 .or(pathed_callable)
                 .or(block)
                 .or(_if)
                 .or(_while)
+                .or(_match)
                 .or(_yield)
                 .or(array_literal)
                 .or(tuple_lit)
@@ -479,6 +554,7 @@ fn module<'a, I: Input<'a, Token = TokenKind, Span = SimpleSpan>>(
                 just(TokenKind::LeftParen),
                 just(TokenKind::LeftBrace),
                 just(TokenKind::If),
+                just(TokenKind::Match),
                 just(TokenKind::While),
                 just(TokenKind::LeftSquare),
                 just(TokenKind::Number),
@@ -725,9 +801,10 @@ fn module<'a, I: Input<'a, Token = TokenKind, Span = SimpleSpan>>(
             },
         );
     let strukt = is_pub
+        .clone()
         .then_ignore(just(TokenKind::Struct))
         .then(upper_name(input))
-        .then(generics)
+        .then(generics.clone())
         .then_ignore(just(TokenKind::LeftBrace))
         .then(field.repeated().collect::<Vec<_>>())
         .then_ignore(just(TokenKind::RightBrace))
@@ -735,6 +812,36 @@ fn module<'a, I: Input<'a, Token = TokenKind, Span = SimpleSpan>>(
             name,
             generics,
             fields: fields.into_iter().collect(),
+            span: get_span(e, file_id),
+            is_pub,
+        });
+    let variant_payload = list(typ.clone(), file_id)
+        .delimited_by(just(TokenKind::LeftParen), just(TokenKind::RightParen))
+        .or_not()
+        .map(std::option::Option::unwrap_or_default);
+    let variant = upper_name(input)
+        .then(variant_payload)
+        .map_with(move |(name, payload), e| EnumVariant {
+            name,
+            payload,
+            span: get_span(e, file_id),
+        });
+    let enum_decl = is_pub
+        .then_ignore(just(TokenKind::Enum))
+        .then(upper_name(input))
+        .then(generics)
+        .then_ignore(just(TokenKind::LeftBrace))
+        .then(
+            variant
+                .then_ignore(just(TokenKind::Comma).or_not())
+                .repeated()
+                .collect::<Vec<_>>(),
+        )
+        .then_ignore(just(TokenKind::RightBrace))
+        .map_with(move |(((is_pub, name), generics), variants), e| Enum {
+            name,
+            generics,
+            variants,
             span: get_span(e, file_id),
             is_pub,
         });
@@ -758,9 +865,11 @@ fn module<'a, I: Input<'a, Token = TokenKind, Span = SimpleSpan>>(
         .repeated()
         .collect::<Vec<_>>()
         .then(strukt.repeated().collect::<Vec<_>>())
+        .then(enum_decl.repeated().collect::<Vec<_>>())
         .then(func.repeated().collect::<Vec<_>>())
-        .map(|((uses, structs), funcs)| Module {
+        .map(|(((uses, structs), enums), funcs)| Module {
             structs: structs.into_iter().map(|s| (s.name.clone(), s)).collect(),
+            enums: enums.into_iter().map(|e| (e.name.clone(), e)).collect(),
             funcs: funcs.into_iter().map(|f| (f.name.clone(), f)).collect(),
             uses,
         })
@@ -1037,6 +1146,42 @@ mod tests {
         let (_, typ) = &module.funcs["f"].args[0];
         assert!(matches!(typ.kind, crate::ast::TypeKind::Tuple));
         assert!(matches!(typ.children[1].kind, crate::ast::TypeKind::Tuple));
+    }
+
+    #[test]
+    fn enum_decl() {
+        let source = "enum Opt[t] { None, Some(t) } func main(): I32 = 0";
+        let tokens = scan_program(source).unwrap();
+        let module = parse_program(source, &tokens, 0).unwrap();
+        let en = &module.enums["Opt"];
+        assert_eq!(en.variants.len(), 2);
+        assert!(en.variants[0].payload.is_empty());
+        assert_eq!(en.variants[1].payload.len(), 1);
+    }
+
+    #[test]
+    fn enum_multi_payload() {
+        let source = "enum E { A, B(I32, Bool) } func main(): I32 = 0";
+        let tokens = scan_program(source).unwrap();
+        let module = parse_program(source, &tokens, 0).unwrap();
+        assert_eq!(module.enums["E"].variants[1].payload.len(), 2);
+    }
+
+    #[test]
+    fn match_expr() {
+        test_parse(
+            "func main(): I32 = match x { CorResult::Returned(v) => v, CorResult::Suspended => 0 }",
+        );
+    }
+
+    #[test]
+    fn qualified_ctor() {
+        test_parse("func main(): I32 = { let x = CorResult::Returned(3); 0 }");
+    }
+
+    #[test]
+    fn let_enum_pattern() {
+        test_parse("func main(): I32 = { let CorResult::Returned(v) = x; v }");
     }
 
     #[test]

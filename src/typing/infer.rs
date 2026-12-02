@@ -399,6 +399,9 @@ pub fn infer_expr(
                 }
             }
         }
+        Expr::Match(..) => {
+            return Err(Error::NeedsTypeAnnotation(expr.clone(), expr.span()));
+        }
         Expr::Tuple(elems, typ, span) => {
             let mut children = Vec::with_capacity(elems.len());
             for elem in elems.iter_mut() {
