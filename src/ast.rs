@@ -303,6 +303,14 @@ impl Type {
         }
     }
 
+    pub fn never(span: Span) -> Type {
+        Type {
+            kind: TypeKind::Primitive(Prim::Never),
+            span,
+            children: Vec::new(),
+        }
+    }
+
     pub fn int(typ: IntType, span: Span) -> Self {
         Self {
             kind: TypeKind::Primitive(Prim::Int(typ)),
@@ -331,6 +339,7 @@ pub enum Prim {
     Int(IntType),
     Bool,
     Unit,
+    Never,
     Ptr,
 }
 
@@ -526,6 +535,7 @@ impl fmt::Display for Type {
                 }
                 Prim::Bool => write!(f, "Bool"),
                 Prim::Unit => write!(f, "Unit"),
+                Prim::Never => write!(f, "Never"),
                 Prim::Ptr => write!(f, "{}*", self.children[0]),
             },
             TypeKind::Unif(unif) => write!(f, "unif{unif}"),

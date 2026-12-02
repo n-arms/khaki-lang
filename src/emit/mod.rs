@@ -32,7 +32,7 @@ fn emit_type(typ: &Type) -> String {
         Primitive(prim) => match prim {
             Prim::Int(int_type) => format!("i{}", int_type.width() * 8),
             Prim::Bool => "i8".into(),
-            Prim::Unit => "{}".into(),
+            Prim::Unit | Prim::Never => "{}".into(),
             Prim::Ptr => "ptr".into(),
         },
         Unif(..) => unreachable!(),
@@ -697,7 +697,7 @@ fn emit_instr(instr: &Instr, text: &mut Text, vals: &mut LlvmVals, declared: &mu
         }
         Value::Undefined => {
             let undef = match &instr.result.1.kind {
-                TypeKind::Primitive(Prim::Unit) => "{}".into(),
+                TypeKind::Primitive(Prim::Unit | Prim::Never) => "{}".into(),
                 _ => "undef".into(),
             };
             store_result(undef, text);
