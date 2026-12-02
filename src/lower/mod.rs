@@ -1011,7 +1011,7 @@ fn lower_match(
         for field in payload.iter_mut() {
             sub.typ(field);
         }
-        let is_never = payload.iter().any(type_contains_never);
+        let is_never = payload.iter().any(Type::contains_never);
         if is_never {
             branch_for_variant.push(trap_branch);
             continue;
@@ -1228,13 +1228,6 @@ fn bind_enum_payload(
         );
         bind_pattern(sub_pat, field_slot, fb, env, global);
     }
-}
-
-fn type_contains_never(typ: &Type) -> bool {
-    if matches!(&typ.kind, TypeKind::Primitive(ast::Prim::Never)) {
-        return true;
-    }
-    typ.children.iter().any(type_contains_never)
 }
 
 fn witness_type(span: Span) -> Type {
