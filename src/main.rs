@@ -1352,6 +1352,107 @@ mod tests {
     }
 
     #[test]
+    fn tuple_basic() {
+        assert_eq!(
+            compile_and_run(
+                "tuple_basic",
+                r#"
+                func main(): I32 = {
+                    let p = (3, 4);
+                    p.0 + p.1
+                }
+                "#,
+                Config::default()
+            ),
+            7
+        )
+    }
+
+    #[test]
+    fn tuple_padding() {
+        assert_eq!(
+            compile_and_run(
+                "tuple_padded_read",
+                r#"
+                func main(): I32 = {
+                    let p: (I8, I32) = (1, 2);
+                    p.1
+                }
+                "#,
+                Config::default()
+            ),
+            2
+        );
+        assert_eq!(
+            compile_and_run(
+                "tuple_padded_size",
+                r#"
+                use std::mem::size_of;
+                func main(): U64 = {
+                    let p: (I8, I32) = (1, 2);
+                    size_of(p)
+                }
+                "#,
+                Config::default()
+            ),
+            8
+        )
+    }
+
+    #[test]
+    fn tuple_nested() {
+        assert_eq!(
+            compile_and_run(
+                "tuple_nested",
+                r#"
+                func main(): I32 = {
+                    let p = (1, (2, 3));
+                    p.0 + p.1.0 + p.1.1
+                }
+                "#,
+                Config::default()
+            ),
+            6
+        )
+    }
+
+    #[test]
+    fn tuple_set() {
+        assert_eq!(
+            compile_and_run(
+                "tuple_set",
+                r#"
+                func main(): I32 = {
+                    let p = (1, 2);
+                    set p.0 = 5;
+                    p.0 + p.1
+                }
+                "#,
+                Config::default()
+            ),
+            7
+        )
+    }
+
+    #[test]
+    fn tuple_generic() {
+        assert_eq!(
+            compile_and_run(
+                "tuple_generic",
+                r#"
+                func mkpair[a, b](x: a, y: b): (a, b) = (x, y)
+                func main(): I32 = {
+                    let p = mkpair(3, 4);
+                    p.0 + p.1
+                }
+                "#,
+                Config::default()
+            ),
+            7
+        )
+    }
+
+    #[test]
     fn field_through_generic_call() {
         assert_eq!(
             compile_and_run(
