@@ -1305,6 +1305,56 @@ mod tests {
     }
 
     #[test]
+    fn tuple_arity_mismatch() {
+        assert!(
+            crate::compile_and_run(
+                "tuple_arity",
+                r#"
+                func main(): I32 = {
+                    let p: (I32, Bool) = (1, True, 2);
+                    0
+                }
+                "#,
+                Config::default()
+            )
+            .is_none()
+        )
+    }
+
+    #[test]
+    fn tuple_elem_mismatch() {
+        assert!(
+            crate::compile_and_run(
+                "tuple_elem",
+                r#"
+                func main(): I32 = {
+                    let p: (I32, Bool) = (1, 2);
+                    0
+                }
+                "#,
+                Config::default()
+            )
+            .is_none()
+        )
+    }
+
+    #[test]
+    fn tuple_bad_index() {
+        for (name, source) in [
+            (
+                "tuple_oob",
+                "func main(): I32 = { let p = (1, True); p.2 }",
+            ),
+            (
+                "tuple_named",
+                "func main(): I32 = { let p = (1, True); p.foo }",
+            ),
+        ] {
+            assert!(crate::compile_and_run(name, source, Config::default()).is_none())
+        }
+    }
+
+    #[test]
     fn field_through_generic_call() {
         assert_eq!(
             compile_and_run(

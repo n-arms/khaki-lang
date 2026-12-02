@@ -27,6 +27,7 @@ pub enum Error {
     NeedsTypeAnnotation(Expr, Span),
     BadLValue(Expr, Span),
     BadArraySize(usize, Span),
+    BadTupleIndex(String, Span),
     BadInt(Type, Span),
     UnconstrainedType(Span),
     UnknownPath(Path),
@@ -47,6 +48,7 @@ impl Error {
             | Error::NeedsTypeAnnotation(_, span)
             | Error::BadLValue(_, span)
             | Error::BadArraySize(_, span)
+            | Error::BadTupleIndex(_, span)
             | Error::BadInt(_, span)
             | Error::UnconstrainedType(span)
             | Error::CantUnifyAcrossOpen(_, span)
@@ -274,6 +276,7 @@ impl Display for Error {
                 write!(f, "Expression is not a valid assignment target")
             }
             Error::BadArraySize(size, _) => write!(f, "Invalid array size {size}"),
+            Error::BadTupleIndex(index, _) => write!(f, "Bad tuple index {index}"),
             Error::BadInt(typ, _) => write!(f, "Bad integer type {typ}"),
             Error::UnconstrainedType(_) => write!(f, "Type annotation required"),
             Error::UnknownPath(path) => write!(f, "Unknown path {path:?}"),
