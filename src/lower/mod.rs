@@ -676,7 +676,7 @@ fn lower_witness(typ: &Type, fb: &mut FuncBuilder, env: &Env, global: &Global) -
                 align: int_type.width(),
             },
             ast::Prim::Bool => ir::Witness::Static { size: 1, align: 1 },
-            ast::Prim::Unit => unit_witness(),
+            ast::Prim::Unit | ast::Prim::Never => unit_witness(),
             ast::Prim::Ptr => pointer_witness(),
         },
         TypeKind::Unif(_) => unreachable!(),

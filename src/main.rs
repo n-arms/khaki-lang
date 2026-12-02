@@ -1601,6 +1601,67 @@ mod tests {
     }
 
     #[test]
+    fn never_forwards() {
+        assert_eq!(
+            compile_and_run(
+                "never_forward",
+                r#"
+                func ident_never(x: Never): Never = x
+                func main(): I32 = 3
+            "#,
+                Config::default()
+            ),
+            3
+        )
+    }
+
+    #[test]
+    fn never_in_struct() {
+        assert_eq!(
+            compile_and_run(
+                "never_struct",
+                r#"
+                struct Box[t] { inner: t }
+                func unbox_never(b: Box[Never]): Box[Never] = b
+                func main(): I32 = 5
+            "#,
+                Config::default()
+            ),
+            5
+        )
+    }
+
+    #[test]
+    fn never_rejects_bool() {
+        assert!(
+            crate::compile_and_run(
+                "never_mismatch",
+                r#"
+                func ident_never(x: Never): Never = x
+                func main(): I32 = {
+                    let y = ident_never(True);
+                    0
+                }
+                "#,
+                Config::default()
+            )
+            .is_none()
+        )
+    }
+
+    #[test]
+    fn never_rejects_annotation() {
+        assert!(
+            crate::compile_and_run(
+                "never_annot",
+                "func main(): I32 = { let x: Never = True; 0 }",
+                Config::default()
+            )
+            .is_none()
+        )
+    }
+
+    #[test]
     fn cross_module_private_rejected() {
         assert!(
             compile_and_run_modules(
