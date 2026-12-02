@@ -1,6 +1,5 @@
 use std::{
     collections::{HashSet, VecDeque},
-    io::{self, Write},
     iter,
 };
 
@@ -75,7 +74,8 @@ pub fn emit_module(path: &[String], module: &Module) -> String {
 
     for func in module.funcs.values() {
         let name = if func.name == "main" {
-            emit_entry_point(func, &mut text);
+            let inner = func_symbol(path, "_main");
+            emit_entry_point(func, &resolve_func(&inner), &mut text);
             "_main"
         } else {
             &func.name
@@ -86,7 +86,7 @@ pub fn emit_module(path: &[String], module: &Module) -> String {
     text.finish()
 }
 
-fn emit_entry_point(func: &Func, text: &mut Text) {
+fn emit_entry_point(func: &Func, callee: &str, text: &mut Text) {
     text.pushln("define i32 @main() {");
     text.pushln("entry:");
     let TypeKind::Primitive(Prim::Int(int)) = &func.result.kind else {
@@ -95,7 +95,7 @@ fn emit_entry_point(func: &Func, text: &mut Text) {
     let width = int.width();
     text.inc();
     text.pushln(format!("%result = alloca [{width} x i8], align {width}"));
-    text.pushln("call void @_main(ptr %result)");
+    text.pushln(format!("call void {callee}(ptr %result)"));
     text.pushln("%status_code = load i32, ptr %result");
     text.pushln("ret i32 %status_code");
     text.dec();
@@ -103,7 +103,6 @@ fn emit_entry_point(func: &Func, text: &mut Text) {
 }
 
 fn emit_func(func: &Func, func_name: &str, text: &mut Text) {
-    io::stdout().flush().unwrap();
     emit_func_prefix(func, func_name, text);
     let mut vals = LlvmVals::default();
     text.pushln(" {");
@@ -407,7 +406,6 @@ fn emit_instr(instr: &Instr, text: &mut Text, vals: &mut LlvmVals, declared: &mu
         let name = slot_name(&instr.result);
         text.pushln(format!("{name} = alloca i8, i64 {size}"));
     }
-    std::io::stdout().flush().unwrap();
     let store_result = |value: String, text: &mut Text| store_slot(&instr.result, value, text);
     match &instr.value {
         Value::Slot => {
