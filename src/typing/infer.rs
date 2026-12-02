@@ -1,11 +1,12 @@
 use crate::{
     ast::{
-        AnyMeta, Arith, Cmp, Expr, IntType, Literal, Op, Path, Prim, Span, Stmt, Type, TypeKind,
+        AnyMeta, Arith, Cmp, Enum, Expr, IntType, Literal, Op, Path, Prim, Span, Stmt, Type,
+        TypeKind,
     },
     typing::{
         Error, Uses,
         env::{Global, Local, Scope},
-        pattern::{bind_pattern, check_duplicates},
+        pattern::{bind_pattern, check_duplicates, resolve_enum_path, single_habitable_variant},
         sub::Sub,
     },
 };
@@ -82,31 +83,37 @@ pub fn infer_expr(
             }
         }
         Expr::Func(path, func_name, meta, span) => {
-            let (def_path, func) = if path.path.is_empty() {
-                lookup_bare_func(global, current, uses, func_name, *span)
-                    .ok_or_else(|| Error::UnknownName(func_name.clone(), *span))?
+            if let Some(func_type) = enum_ctor_type(global, current, uses, path, func_name, *span)?
+            {
+                *meta = Some(func_type);
             } else {
-                let func = lookup_func(global, current, path, func_name, *span)?.clone();
-                (path.clone(), func)
-            };
-            let path = &def_path;
-            let result_type = if func.is_cor {
-                let generics = func
-                    .generics
-                    .iter()
-                    .map(|generic| Type::generic(generic, *span))
-                    .collect();
-                Type::cor(
-                    path.clone().with(func_name.clone(), *span),
-                    func_name.clone(),
-                    generics,
-                    *span,
-                )
-            } else {
-                func.result.clone()
-            };
-            let func_type = Type::func(func.generics.clone(), func.arg_types(), result_type, *span);
-            *meta = Some(func_type);
+                let (def_path, func) = if path.path.is_empty() {
+                    lookup_bare_func(global, current, uses, func_name, *span)
+                        .ok_or_else(|| Error::UnknownName(func_name.clone(), *span))?
+                } else {
+                    let func = lookup_func(global, current, path, func_name, *span)?.clone();
+                    (path.clone(), func)
+                };
+                let path = &def_path;
+                let result_type = if func.is_cor {
+                    let generics = func
+                        .generics
+                        .iter()
+                        .map(|generic| Type::generic(generic, *span))
+                        .collect();
+                    Type::cor(
+                        path.clone().with(func_name.clone(), *span),
+                        func_name.clone(),
+                        generics,
+                        *span,
+                    )
+                } else {
+                    func.result.clone()
+                };
+                let func_type =
+                    Type::func(func.generics.clone(), func.arg_types(), result_type, *span);
+                *meta = Some(func_type);
+            }
         }
         Expr::Literal(literal, typ) => match literal {
             Literal::Bool(_, span) => *typ = Some(Type::bool(*span)),
@@ -304,6 +311,7 @@ pub fn infer_expr(
                         *annot = Some(expr.get_type());
                         let scrut = expr.get_type();
                         check_duplicates(pat)?;
+                        enforce_irrefutable(pat, &scrut, global, current, uses, local)?;
                         bind_pattern(pat, scrut, global, current, uses, local, &mut inner)?;
                     }
                     Stmt::Set(lval, expr) => {
@@ -399,8 +407,62 @@ pub fn infer_expr(
                 }
             }
         }
-        Expr::Match(..) => {
-            return Err(Error::NeedsTypeAnnotation(expr.clone(), expr.span()));
+        Expr::Match(scrut, arms, typ, span) => {
+            infer_expr(scrut, global, current, uses, local, scope)?;
+            let mut scrut_type = scrut.get_type();
+            local.apply_type(&mut scrut_type);
+            // Bottom scrutinee: bodies checked without bindings, unified.
+            if matches!(&scrut_type.kind, TypeKind::Primitive(Prim::Never)) {
+                let result = local.fresh(*span);
+                for (pat, body) in arms.iter_mut() {
+                    check_duplicates(pat)?;
+                    let inner = scope.clone();
+                    infer_expr(body, global, current, uses, local, &inner)?;
+                    local.unify(result.clone(), body.get_type(), *span)?;
+                }
+                *typ = Some(result);
+                return Ok(());
+            }
+            let TypeKind::Named(enum_path, enum_name) = &scrut_type.kind else {
+                return Err(Error::NeedsTypeAnnotation(scrut.as_ref().clone(), *span));
+            };
+            let (def_path, en) = match global.get_enum(enum_path, enum_name) {
+                Ok(en) => (enum_path.clone(), en.clone()),
+                Err(_) => {
+                    return Err(Error::NeedsTypeAnnotation(scrut.as_ref().clone(), *span));
+                }
+            };
+            // Map variant -> payload types with scrutinee generics substituted.
+            let mut sub = Sub::default();
+            for (param, arg) in en.generics.iter().zip(scrut_type.children.iter()) {
+                sub.set_generic(param.clone(), arg.clone());
+            }
+            let result = local.fresh(*span);
+            let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
+            for (pat, body) in arms.iter_mut() {
+                check_duplicates(pat)?;
+                // Duplicate variant arms are an error; non-exhaustive is allowed (trap).
+                if let Some(variant) = match_variant_name(pat, global, current, uses, &en, *span)?
+                    && !seen.insert(variant.clone())
+                {
+                    return Err(Error::DuplicateBinding(variant, *span));
+                }
+                let mut inner = scope.clone();
+                bind_pattern(
+                    pat,
+                    scrut_type.clone(),
+                    global,
+                    current,
+                    uses,
+                    local,
+                    &mut inner,
+                )?;
+                infer_expr(body, global, current, uses, local, &inner)?;
+                local.unify(result.clone(), body.get_type(), *span)?;
+            }
+            let _ = (def_path, sub);
+            *typ = Some(result);
+            return Ok(());
         }
         Expr::Tuple(elems, typ, span) => {
             let mut children = Vec::with_capacity(elems.len());
@@ -420,6 +482,170 @@ pub fn infer_expr(
     }
 
     Ok(())
+}
+
+fn is_enum_pattern(pat: &crate::ast::Pattern, global: &Global, current: &Path, span: Span) -> bool {
+    match pat {
+        crate::ast::Pattern::Enum(..) => true,
+        crate::ast::Pattern::Struct(name, _, _, _) => {
+            let probe = Path::new(current.path.clone(), span);
+            if let Ok(module) = global.get_module(&probe) {
+                for en in module.enums.values() {
+                    if en.variants.iter().any(|v| v.name == *name) {
+                        return true;
+                    }
+                }
+            }
+            false
+        }
+        _ => false,
+    }
+}
+
+fn enforce_irrefutable(
+    pat: &crate::ast::Pattern,
+    scrut: &Type,
+    global: &Global,
+    current: &Path,
+    uses: &Uses,
+    local: &mut Local,
+) -> Result<(), Error> {
+    if !is_enum_pattern(pat, global, current, scrut.span) {
+        return Ok(());
+    }
+    let span = scrut.span;
+    let Some((_, _, habitable)) =
+        single_habitable_variant(global, current, uses, scrut, local, span)?
+    else {
+        return Err(Error::RefutablePattern(span));
+    };
+    let variant = match pat {
+        crate::ast::Pattern::Enum(_, variant, _, _, _) => variant.clone(),
+        crate::ast::Pattern::Struct(name, _, _, _) => name.clone(),
+        _ => unreachable!(),
+    };
+    if variant == habitable {
+        Ok(())
+    } else {
+        Err(Error::RefutablePattern(span))
+    }
+}
+
+fn match_variant_name(
+    pat: &crate::ast::Pattern,
+    global: &Global,
+    current: &Path,
+    uses: &Uses,
+    en: &Enum,
+    span: Span,
+) -> Result<Option<String>, Error> {
+    match pat {
+        crate::ast::Pattern::Var(..) | crate::ast::Pattern::Tuple(..) => Ok(None),
+        crate::ast::Pattern::Struct(name, _, _, _) => {
+            // Bare `Variant(..)` in match: must be this enum's variant or wildcard struct?
+            // If it names a variant of this enum, track it; otherwise leave to
+            // bind_pattern for the struct/error path (return None).
+            if en.variants.iter().any(|v| v.name == *name) {
+                Ok(Some(name.clone()))
+            } else {
+                Ok(None)
+            }
+        }
+        crate::ast::Pattern::Enum(enum_path, variant, _, _, _) => {
+            let (def_path, resolved) = resolve_enum_path(global, current, uses, enum_path, span)?;
+            let _ = def_path;
+            let _ = resolved;
+            Ok(Some(variant.clone()))
+        }
+    }
+}
+
+fn enum_ctor_type(
+    global: &Global,
+    current: &Path,
+    uses: &Uses,
+    path: &Path,
+    name: &str,
+    span: Span,
+) -> Result<Option<Type>, Error> {
+    // Qualified `Enum::Variant`: path ends with the enum name.
+    if !path.path.is_empty() {
+        let enum_name = path.path.last().unwrap().clone();
+        let module_prefix: Vec<String> = path.path[..path.path.len() - 1].to_vec();
+        let (module_path, en) = if module_prefix.is_empty() {
+            // `Enum::Variant` with bare enum: current, uses, root.
+            let probe = Path::new(current.path.clone(), span);
+            if let Ok(en) = global.get_enum(&probe, &enum_name) {
+                (probe, en.clone())
+            } else if let Some((module, item)) = uses.get(&enum_name)
+                && let Ok(en) = global.get_enum(&Path::new(module.clone(), span), item)
+            {
+                if module != &current.path && !en.is_pub {
+                    return Err(Error::Private(enum_name, span));
+                }
+                (Path::new(module.clone(), span), en.clone())
+            } else {
+                let root = Path::new(vec![], span);
+                match global.get_enum(&root, &enum_name) {
+                    Ok(en) => {
+                        if !en.is_pub && !current.path.is_empty() {
+                            return Err(Error::Private(enum_name, span));
+                        }
+                        (root, en.clone())
+                    }
+                    Err(_) => return Ok(None),
+                }
+            }
+        } else {
+            let module_path = Path::new(module_prefix, span);
+            match global.get_enum(&module_path, &enum_name) {
+                Ok(en) => {
+                    if module_path.path != current.path && !en.is_pub {
+                        return Err(Error::Private(enum_name, span));
+                    }
+                    (module_path, en.clone())
+                }
+                Err(_) => return Ok(None),
+            }
+        };
+        if let Some(variant) = en.variants.iter().find(|v| v.name == *name) {
+            let result = Type::named(
+                module_path,
+                en.name.clone(),
+                en.generics.iter().map(|g| Type::generic(g, span)).collect(),
+                span,
+            );
+            let func_type = Type::func(en.generics.clone(), variant.payload.clone(), result, span);
+            return Ok(Some(func_type));
+        }
+        return Ok(None);
+    }
+    // Bare `Variant`: implicit `use Enum::*` in the defining module only.
+    let probe = Path::new(current.path.clone(), span);
+    let Ok(module) = global.get_module(&probe) else {
+        return Ok(None);
+    };
+    let mut found = None;
+    for en in module.enums.values() {
+        if en.variants.iter().any(|v| v.name == *name) {
+            if found.is_some() {
+                return Ok(None);
+            }
+            found = Some(en.clone());
+        }
+    }
+    if let Some(en) = found {
+        let variant = en.variants.iter().find(|v| v.name == *name).unwrap();
+        let result = Type::named(
+            probe,
+            en.name.clone(),
+            en.generics.iter().map(|g| Type::generic(g, span)).collect(),
+            span,
+        );
+        let func_type = Type::func(en.generics.clone(), variant.payload.clone(), result, span);
+        return Ok(Some(func_type));
+    }
+    Ok(None)
 }
 
 fn lookup_func<'g>(

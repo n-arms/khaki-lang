@@ -3,7 +3,7 @@
 use std::collections::HashMap;
 
 use crate::{
-    ast::{Module, Struct, Type},
+    ast::{Enum, Module, Struct, Type},
     typing::solve::CorResult,
 };
 
@@ -25,12 +25,14 @@ impl FuncDef {
 #[derive(Debug)]
 pub struct ModuleSig {
     pub structs: HashMap<String, Struct>,
+    pub enums: HashMap<String, Enum>,
     pub func_defs: HashMap<String, FuncDef>,
     pub cor_defs: HashMap<String, CorResult>,
 }
 
 pub fn build_sig(module: &Module) -> ModuleSig {
     let structs = module.structs.clone();
+    let enums = module.enums.clone();
     let func_defs = module
         .funcs
         .iter()
@@ -66,6 +68,7 @@ pub fn build_sig(module: &Module) -> ModuleSig {
         .collect();
     ModuleSig {
         structs,
+        enums,
         func_defs,
         cor_defs,
     }

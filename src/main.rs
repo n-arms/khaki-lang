@@ -1793,6 +1793,72 @@ mod tests {
         )
     }
 
+    fn typecheck_source(source: &str) -> Result<(), Vec<String>> {
+        let tokens = scan_program(source).unwrap();
+        let parse = parse_program(source, &tokens, 0);
+        if parse.has_errors() {
+            return Err(vec!["parse error".to_owned()]);
+        }
+        let mut modules = HashMap::from([(vec![], parse.unwrap())]);
+        let span = Span::new(0, 0, 0);
+        for (path, module) in modules.iter_mut() {
+            crate::derive_constructors(Path::new(path.clone(), span), module);
+        }
+        crate::derive_cor_structs(&mut modules);
+        match crate::typing::type_program(&mut modules) {
+            Ok(_) => Ok(()),
+            Err(errors) => Err(errors.into_iter().map(|e| e.to_string()).collect()),
+        }
+    }
+
+    #[test]
+    fn enum_ctor_checks_payload() {
+        assert!(
+            typecheck_source(
+                "enum Opt[t] { None, Some(t) } func main(): I32 = { let x = Opt::Some(3); 0 }"
+            )
+            .is_ok()
+        );
+        assert!(
+            typecheck_source(
+                "enum Opt[t] { None, Some(t) } func main(): I32 = { let x = Opt::Some(True, 3); 0 }"
+            )
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn enum_match_binds_payload() {
+        assert!(
+            typecheck_source(
+                "enum Opt[t] { None, Some(t) } func main(): I32 = match Opt::Some(3) { Opt::None => 0, Opt::Some(v) => v }"
+            )
+            .is_ok()
+        );
+        assert!(
+            typecheck_source(
+                "enum Opt[t] { None, Some(t) } func main(): I32 = match Opt::Some(3) { Opt::Some(v) => v, Opt::Some(w) => w }"
+            )
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn enum_let_single_habitable() {
+        assert!(
+            typecheck_source(
+                "enum Single { Only(I32) } func main(): I32 = { let Single::Only(v) = Single::Only(3); v }"
+            )
+            .is_ok()
+        );
+        assert!(
+            typecheck_source(
+                "enum Two { A, B(I32) } func main(): I32 = { let Two::B(v) = Two::B(3); v }"
+            )
+            .is_err()
+        );
+    }
+
     #[test]
     fn cross_module_private_rejected() {
         assert!(

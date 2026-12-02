@@ -38,6 +38,7 @@ pub enum Error {
     BadOpen(Expr, Span),
     Private(String, Span),
     BadBuiltin(Span),
+    RefutablePattern(Span),
 }
 
 impl Error {
@@ -54,6 +55,7 @@ impl Error {
             | Error::BadTupleIndex(_, span)
             | Error::BadPatternArity(_, _, span)
             | Error::DuplicateBinding(_, span)
+            | Error::RefutablePattern(span)
             | Error::BadInt(_, span)
             | Error::UnconstrainedType(span)
             | Error::CantUnifyAcrossOpen(_, span)
@@ -129,7 +131,10 @@ fn resolve_named(global: &Global, current: &Path, uses: &Uses, path: &mut Path, 
     // and `lookup_bare_func` finds it before the import.
     {
         let probe = Path::new(current.path.clone(), path.span);
-        if global.get_struct(&probe, name).is_ok() || global.get_func(&probe, name).is_ok() {
+        if global.get_struct(&probe, name).is_ok()
+            || global.get_func(&probe, name).is_ok()
+            || global.get_enum(&probe, name).is_ok()
+        {
             path.path = current.path.clone();
             return;
         }
@@ -315,6 +320,7 @@ impl Display for Error {
             Error::BadOpen(..) => write!(f, "Cannot open expression"),
             Error::Private(name, _) => write!(f, "{name} is private"),
             Error::BadBuiltin(_) => write!(f, "builtin func must have no body"),
+            Error::RefutablePattern(_) => write!(f, "refutable pattern in let"),
         }
     }
 }

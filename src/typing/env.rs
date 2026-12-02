@@ -1,7 +1,7 @@
 use std::collections::{HashMap, HashSet};
 
 use crate::{
-    ast::{IntType, Path, Prim, Span, Struct, Type, TypeKind},
+    ast::{Enum, IntType, Path, Prim, Span, Struct, Type, TypeKind},
     typing::{
         Error,
         sig::{FuncDef, ModuleSig},
@@ -19,10 +19,18 @@ impl Global {
     pub fn new(sigs: HashMap<Vec<String>, ModuleSig>) -> Self {
         Self { sigs }
     }
-    fn get_module(&self, path: &Path) -> Result<&ModuleSig, Error> {
+    pub fn get_module(&self, path: &Path) -> Result<&ModuleSig, Error> {
         self.sigs
             .get(&path.path)
             .ok_or_else(|| Error::UnknownPath(path.clone()))
+    }
+    pub fn get_enum(&self, path: &Path, name: &str) -> Result<&Enum, Error> {
+        let en = self
+            .get_module(path)?
+            .enums
+            .get(name)
+            .ok_or_else(|| Error::UnknownName(name.to_owned(), path.span))?;
+        Ok(en)
     }
     pub fn get_struct(&self, path: &Path, name: &str) -> Result<&Struct, Error> {
         let strukt = self
