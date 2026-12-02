@@ -149,6 +149,8 @@ fn parse_args(args: &[String]) -> Result<Cli, String> {
 
 const STD_SLICE_SRC: &str = include_str!("../packages/std/src/slice.khaki");
 const STD_MEM_SRC: &str = include_str!("../packages/std/src/mem.khaki");
+#[cfg(test)]
+const ARENA_SRC: &str = include_str!("../packages/arena/src/main.khaki");
 
 fn load_std_into(sources: &mut Vec<String>, map: &mut HashMap<Vec<String>, Module>) {
     for (path, text) in [
@@ -1108,6 +1110,81 @@ mod tests {
             ),
             10
         )
+    }
+
+    #[test]
+    fn arena_package() {
+        assert_eq!(
+            compile_and_run_modules(
+                "arena_pkg",
+                vec![
+                    (vec!["arena".to_owned()], crate::ARENA_SRC),
+                    (
+                        vec![],
+                        r#"
+                        use arena::Arena;
+                        use arena::fits;
+                        use arena::alloc;
+                        struct Pair[a, b] {
+                            left: a
+                            right: b
+                        }
+                        func main(): I32 = {
+                            let a = Arena([16] {}, 0);
+                            let p: Pair[I32, I8] = Pair(3, 4);
+                            let first = fits(a&, p);
+                            let ptrs = Pair(alloc(a&, p), alloc(a&, 7));
+                            let sum = ptrs.left*.left + ptrs.right*;
+                            if first {
+                                if fits(a&, p) {
+                                    0 - 1
+                                } else {
+                                    sum
+                                }
+                            } else {
+                                0 - 2
+                            }
+                        }
+                        "#,
+                    ),
+                ],
+            )
+            .unwrap(),
+            10
+        )
+    }
+
+    #[test]
+    fn arena_package_loads_as_dep() {
+        let dir = std::env::temp_dir().join(format!("khaki-arena-dep-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("src")).unwrap();
+        let arena = std::fs::canonicalize("packages/arena").unwrap();
+        std::fs::write(
+            dir.join("khaki.toml"),
+            format!(
+                "name = \"myapp\"\n[deps]\narena = \"{}\"\n",
+                arena.display()
+            ),
+        )
+        .unwrap();
+        std::fs::write(
+            dir.join("src/main.khaki"),
+            "use arena::Arena; use arena::alloc; func main(): I32 = { let a = Arena([8] {}, 0); let p = alloc(a&, 40); p* + 2 }",
+        )
+        .unwrap();
+        let mut loaded = package::load_closure(&dir).unwrap();
+        assert!(loaded.modules.contains_key(&vec!["arena".to_owned()]));
+        crate::load_std_into(&mut loaded.sources, &mut loaded.modules);
+        let llvm = crate::check_and_emit(&mut loaded.modules, &crate::Config::default())
+            .unwrap()
+            .unwrap();
+        let exe_path = PathBuf::from("./target/arena_dep");
+        let ll_path = PathBuf::from("./target/arena_dep.ll");
+        crate::build_exe(&llvm, &exe_path, &ll_path).expect("clang failed");
+        let output = Command::new(&exe_path).output().expect("Failed to run exe");
+        assert_eq!(output.status.code(), Some(42));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

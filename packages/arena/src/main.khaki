@@ -1,0 +1,32 @@
+use std::slice::Slice;
+use std::mem::witness_of;
+use std::mem::ptr_cast;
+
+pub struct Arena {
+    bytes: []I8
+    used: U64
+}
+
+func aligned_start(used: U64, align: U64): U64 =
+    used + (align - used % align) % align
+
+pub func fits[t](a: Arena*, value: t): Bool = {
+    let w = witness_of(value);
+    let start = aligned_start(a*.used, w.align);
+    start + w.size <= a*.bytes.length
+}
+
+pub func alloc[t](a: Arena*, value: t): t* = {
+    // Unchecked: call fits first, overrunning the buffer corrupts memory.
+    let w = witness_of(value);
+    let start = aligned_start(a*.used, w.align);
+    let value_bytes: Slice[I8] = Slice(ptr_cast(value&), w.size);
+    let dest = Slice(a*.bytes[start]&, a*.bytes.length - start);
+    let i = 0;
+    while i < w.size {
+        set dest[i] = value_bytes[i];
+        set i = i + 1;
+    };
+    set a*.used = start + w.size;
+    ptr_cast(dest[0]&)
+}
