@@ -11,9 +11,13 @@ use crate::{
     emit::{emit_module, emit_prelude},
     errors::print_errors,
     lower::{decor::decor, lower_module},
+    package::LoadError,
     parser::{parse_program, scan_program},
     typing::type_program,
 };
+
+#[cfg(test)]
+use crate::parser::parse_diagnostics;
 
 mod ast;
 mod derive;
@@ -163,22 +167,34 @@ fn load_std_into(sources: &mut Vec<String>, map: &mut HashMap<Vec<String>, Modul
     }
 }
 
+#[derive(Debug)]
+enum CheckError {
+    Diagnostics(Vec<(String, Span)>),
+    Message(String),
+}
+
 /// Shared pipeline without filesystem or clang, so unit tests stay light.
 /// Returns the LLVM text, or None when a dump flag already printed.
 fn check_and_emit(
     modules: &mut HashMap<Vec<String>, Module>,
     config: &Config,
-) -> Result<Option<String>, Vec<(String, Span)>> {
+) -> Result<Option<String>, CheckError> {
+    if config.parse {
+        println!("{modules:#?}");
+        return Ok(None);
+    }
     let span = Span::new(0, 0, 0);
     for (path, module) in modules.iter_mut() {
         derive_constructors(Path::new(path.clone(), span), module);
     }
     derive_cor_structs(modules);
     let global = type_program(modules).map_err(|errors| {
-        errors
-            .into_iter()
-            .map(|e| (e.to_string(), e.span()))
-            .collect::<Vec<_>>()
+        CheckError::Diagnostics(
+            errors
+                .into_iter()
+                .map(|e| (e.to_string(), e.span()))
+                .collect::<Vec<_>>(),
+        )
     })?;
     if config.type_check {
         println!("{modules:#?}");
@@ -189,10 +205,12 @@ fn check_and_emit(
         .filter(|m| m.funcs.contains_key("main"))
         .count();
     if mains == 0 {
-        return Err(vec![("no main function found".to_string(), span)]);
+        return Err(CheckError::Message("no main function found".to_string()));
     }
     if mains > 1 {
-        return Err(vec![("multiple main functions found".to_string(), span)]);
+        return Err(CheckError::Message(
+            "multiple main functions found".to_string(),
+        ));
     }
     let mut ir_map: HashMap<_, _> = modules
         .iter()
@@ -250,46 +268,23 @@ fn compile_and_run(name: &str, source: &str, config: Config) -> Option<i32> {
     if parse_result.has_errors() {
         print_errors(
             &[source.to_owned()],
-            parse_result
-                .errors()
-                .map(|e| {
-                    let span = e.span();
-                    let mut error_text = String::from("Found ");
-                    if let Some(found) = e.found() {
-                        error_text += &found.to_string();
-                    } else {
-                        error_text += "EOF"
-                    }
-                    error_text += " expected ";
-                    let expected: Vec<_> =
-                        e.expected().map(std::string::ToString::to_string).collect();
-                    if expected.is_empty() {
-                        error_text += " nothing.";
-                    } else if expected.len() == 1 {
-                        error_text += &expected[0];
-                    } else {
-                        error_text += "one of ";
-                        error_text += &expected.join(", ");
-                    }
-                    (error_text, Span::new(file_id, span.start, span.end))
-                })
-                .collect(),
+            parse_diagnostics(file_id, parse_result.errors()),
         );
         return None;
     }
     let module = parse_result.unwrap();
-    if config.parse {
-        println!("{module:#?}");
-        return None;
-    }
     let mut sources = vec![source.to_owned()];
     let mut module_map = HashMap::from([(vec![], module)]);
     load_std_into(&mut sources, &mut module_map);
     let llvm = match check_and_emit(&mut module_map, &config) {
         Ok(Some(llvm)) => llvm,
         Ok(None) => return None,
-        Err(errors) => {
+        Err(CheckError::Diagnostics(errors)) => {
             print_errors(&sources, errors);
+            return None;
+        }
+        Err(CheckError::Message(message)) => {
+            eprintln!("{message}");
             return None;
         }
     };
@@ -309,19 +304,20 @@ fn compile_and_run(name: &str, source: &str, config: Config) -> Option<i32> {
 
 type BuildInputs = (Vec<String>, HashMap<Vec<String>, Module>, PathBuf);
 
-fn load_inputs(cli: &Cli, cwd: &FsPath) -> Result<BuildInputs, String> {
+fn load_inputs(cli: &Cli, cwd: &FsPath) -> Result<BuildInputs, LoadError> {
     if !cli.files.is_empty() {
         let mut loaded = package::load_files(&cli.files)?;
         load_std_into(&mut loaded.sources, &mut loaded.modules);
         let stem = cli.files[0]
             .file_stem()
             .map(|s| s.to_string_lossy().into_owned())
-            .ok_or_else(|| "output needs a file name".to_string())?;
+            .ok_or_else(|| LoadError::Fatal("output needs a file name".to_string()))?;
         let exe = cli.output.clone().unwrap_or_else(|| cwd.join(stem));
         return Ok((loaded.sources, loaded.modules, exe));
     }
-    let root = package::find_package_root(cwd)
-        .ok_or_else(|| "no files given and no khaki.toml found upwards".to_string())?;
+    let root = package::find_package_root(cwd).ok_or_else(|| {
+        LoadError::Fatal("no files given and no khaki.toml found upwards".to_string())
+    })?;
     let mut loaded = package::load_closure(&root)?;
     load_std_into(&mut loaded.sources, &mut loaded.modules);
     let manifest_text =
@@ -356,20 +352,29 @@ fn real_main() -> i32 {
     };
     let (sources, mut modules, exe_path) = match load_inputs(&cli, &cwd) {
         Ok(inputs) => inputs,
-        Err(error) => {
+        Err(LoadError::Fatal(error)) => {
             eprintln!("{error}");
             return 1;
         }
+        Err(LoadError::Parse {
+            file,
+            sources,
+            errors,
+        }) => {
+            eprintln!("{}:", file.display());
+            print_errors(&sources, errors);
+            return 1;
+        }
     };
-    if cli.config.parse {
-        println!("{modules:#?}");
-        return 0;
-    }
     let llvm = match check_and_emit(&mut modules, &cli.config) {
         Ok(Some(llvm)) => llvm,
         Ok(None) => return 0,
-        Err(errors) => {
+        Err(CheckError::Diagnostics(errors)) => {
             print_errors(&sources, errors);
+            return 1;
+        }
+        Err(CheckError::Message(message)) => {
+            eprintln!("{message}");
             return 1;
         }
     };
@@ -506,7 +511,28 @@ mod tests {
             modules.insert(path, parse_program(text, &tokens, id).unwrap());
         }
         crate::load_std_into(&mut sources, &mut modules);
-        assert!(crate::check_and_emit(&mut modules, &crate::Config::default()).is_err());
+        assert!(matches!(
+            crate::check_and_emit(&mut modules, &crate::Config::default()),
+            Err(crate::CheckError::Message(_))
+        ));
+    }
+
+    #[test]
+    fn pipeline_parse_dump_prints_and_skips_emit() {
+        let tokens = scan_program("func main(): I32 = 3").unwrap();
+        let sources = vec!["func main(): I32 = 3".to_string()];
+        let mut modules =
+            HashMap::from([(vec![], parse_program(&sources[0], &tokens, 0).unwrap())]);
+        let config = crate::Config {
+            parse: true,
+            ..Default::default()
+        };
+        assert!(
+            crate::check_and_emit(&mut modules, &config)
+                .unwrap()
+                .is_none()
+        );
+        let _ = sources;
     }
 
     #[test]

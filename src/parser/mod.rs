@@ -54,6 +54,40 @@ pub fn parse_program<'a>(
 
 type Ctx<'a> = Full<Rich<'a, TokenKind>, (), ()>;
 
+/// Shared Found/expected rendering, so file and package loading report
+/// the same parse errors as the single-source test helper.
+pub fn parse_diagnostics<'a, 'b>(
+    file_id: FileId,
+    errors: impl IntoIterator<Item = &'b Rich<'a, TokenKind>>,
+) -> Vec<(String, Span)>
+where
+    'a: 'b,
+{
+    errors
+        .into_iter()
+        .map(|e| {
+            let span = e.span();
+            let mut error_text = String::from("Found ");
+            if let Some(found) = e.found() {
+                error_text += &found.to_string();
+            } else {
+                error_text += "EOF"
+            }
+            error_text += " expected ";
+            let expected: Vec<_> = e.expected().map(std::string::ToString::to_string).collect();
+            if expected.is_empty() {
+                error_text += " nothing.";
+            } else if expected.len() == 1 {
+                error_text += &expected[0];
+            } else {
+                error_text += "one of ";
+                error_text += &expected.join(", ");
+            }
+            (error_text, Span::new(file_id, span.start, span.end))
+        })
+        .collect()
+}
+
 fn list<'a, I: Input<'a, Token = TokenKind, Span = SimpleSpan>, T: Clone>(
     elem: impl Parser<'a, I, T, Ctx<'a>> + Clone,
     _file_id: FileId,
