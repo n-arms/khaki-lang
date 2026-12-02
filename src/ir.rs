@@ -73,6 +73,13 @@ pub enum Value {
     // Given a pointer to a struct and witnesses for each field, make a pointer to the field
     FieldRef(usize, Vec<Witness>),
     FieldGet(usize, Vec<Witness>),
+    // Enum operations: tag is always Usize at field 0, payload union at field 1.
+    // PackEnum stores the tag literal and packs flat payload fields at union start.
+    PackEnum { variant: usize, union: Witness },
+    // Load the tag (Usize) at offset 0.
+    EnumTag,
+    // Copy the payload prefix (result-sized) from union start (field 1 per [tag, union]).
+    EnumPayload { union: Witness },
 
     // Array operations
     // Create an array of the given size
@@ -181,6 +188,9 @@ impl fmt::Debug for Value {
             Value::Store => write!(f, "store"),
             Value::Load => write!(f, "load"),
             Value::PackStruct(p, s) => write!(f, "pack {:?}::{}", p, s),
+            Value::PackEnum { variant, .. } => write!(f, "pack_enum#{variant}"),
+            Value::EnumTag => write!(f, "enum_tag"),
+            Value::EnumPayload { .. } => write!(f, "enum_payload"),
             Value::FieldRef(i, w) => write!(f, "field_ref.{} {:?}", i, w),
             Value::FieldGet(i, w) => write!(f, "field_get.{} {:?}", i, w),
             Value::Array(n, w) => write!(f, "array [{} x {:?}]", n, w),

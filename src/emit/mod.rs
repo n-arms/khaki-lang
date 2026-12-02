@@ -648,6 +648,68 @@ fn emit_instr(instr: &Instr, text: &mut Text, vals: &mut LlvmVals, declared: &mu
                 vals,
             );
         }
+        Value::PackEnum { variant, union } => {
+            let container = slot_name(&instr.result);
+            let tag_witness = Witness::Static { size: 8, align: 8 };
+            // tag at field 0 per [tag, union]
+            let tag_offset = field_start(0, &[tag_witness.clone(), union.clone()], text, vals);
+            let tag_ptr = vals.fresh();
+            text.pushln(format!(
+                "{tag_ptr} = getelementptr i8, ptr {container}, i64 {tag_offset}"
+            ));
+            let tag_val = vals.fresh();
+            text.pushln(format!("{tag_val} = add i64 0, {variant}"));
+            text.pushln(format!("store i64 {tag_val}, ptr {tag_ptr}"));
+            if !instr.args.is_empty() {
+                // payload fields packed at union start (field 1) per tuple layout of args
+                let payload_start = field_start(1, &[tag_witness, union.clone()], text, vals);
+                let base_ptr = vals.fresh();
+                text.pushln(format!(
+                    "{base_ptr} = getelementptr i8, ptr {container}, i64 {payload_start}"
+                ));
+                // Offsets inside the union follow the args' own witnesses (tuple layout).
+                let mut offset = "0".to_string();
+                for arg in instr.args.iter() {
+                    let size = witness_size(&arg.2, text, vals);
+                    let align = witness_align(&arg.2, text, vals);
+                    let (start, next) = next_field(&offset, &size, &align, text, vals);
+                    let field_ptr = vals.fresh();
+                    text.pushln(format!(
+                        "{field_ptr} = getelementptr i8, ptr {base_ptr}, i64 {start}"
+                    ));
+                    text.pushln(format!(
+                        "call void @llvm.memcpy.p0.p0.i64(ptr {field_ptr}, ptr {}, i64 {size}, i1 false)",
+                        slot_name(arg)
+                    ));
+                    offset = next;
+                }
+            }
+        }
+        Value::EnumTag => {
+            let container_slot = slot_name(&instr.args[0]);
+            let tag_witness = Witness::Static { size: 8, align: 8 };
+            // Tag lives at offset 0; copy 8 bytes out.
+            let size = witness_size(&instr.result.2, text, vals);
+            let _ = tag_witness;
+            let result_name = slot_name(&instr.result);
+            text.pushln(format!(
+                "call void @llvm.memcpy.p0.p0.i64(ptr {result_name}, ptr {container_slot}, i64 {size}, i1 false)"
+            ));
+        }
+        Value::EnumPayload { union } => {
+            let container_slot = slot_name(&instr.args[0]);
+            let tag_witness = Witness::Static { size: 8, align: 8 };
+            let payload_start = field_start(1, &[tag_witness, union.clone()], text, vals);
+            let field_ptr = vals.fresh();
+            text.pushln(format!(
+                "{field_ptr} = getelementptr i8, ptr {container_slot}, i64 {payload_start}"
+            ));
+            let size = witness_size(&instr.result.2, text, vals);
+            let result_name = slot_name(&instr.result);
+            text.pushln(format!(
+                "call void @llvm.memcpy.p0.p0.i64(ptr {result_name}, ptr {field_ptr}, i64 {size}, i1 false)"
+            ));
+        }
         Value::Array(_count, elem_witness) => {
             pack_fields(
                 &slot_name(&instr.result),

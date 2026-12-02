@@ -1860,6 +1860,51 @@ mod tests {
     }
 
     #[test]
+    fn enum_unit_match() {
+        assert_eq!(
+            compile_and_run(
+                "enum_unit",
+                r#"
+                enum E { A, B }
+                func main(): I32 = match E::A() { E::A => 1, E::B => 2 }
+            "#,
+                Config::default()
+            ),
+            1
+        );
+    }
+
+    #[test]
+    fn enum_payload_match() {
+        assert_eq!(
+            compile_and_run(
+                "enum_payload",
+                r#"
+                enum E { A, B(I32, Bool) }
+                func main(): I32 = match E::B(3, True) { E::A => 0, E::B(x, y) => { if y { x + 1 } else { 0 } } }
+            "#,
+                Config::default()
+            ),
+            4
+        );
+    }
+
+    #[test]
+    fn enum_generic_match() {
+        assert_eq!(
+            compile_and_run(
+                "enum_generic",
+                r#"
+                enum Opt[t] { None, Some(t) }
+                func main(): I32 = match Opt::Some(3) { Opt::None => 0, Opt::Some(v) => v }
+            "#,
+                Config::default()
+            ),
+            3
+        );
+    }
+
+    #[test]
     fn cross_module_private_rejected() {
         assert!(
             compile_and_run_modules(
