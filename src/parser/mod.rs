@@ -1180,6 +1180,30 @@ mod tests {
     }
 
     #[test]
+    fn bare_variant_ctors() {
+        let source =
+            "enum Opt[t] { None, Some(t) } func main(): I32 = { let x = None; let y = Some(3); 0 }";
+        let tokens = scan_program(source).unwrap();
+        let module = parse_program(source, &tokens, 0).unwrap();
+        let Some(Expr::Block(stmts, _, _)) = &module.funcs["main"].body else {
+            panic!("expected main body block");
+        };
+        let [Stmt::Let(_, _, none), Stmt::Let(_, _, some)] = &stmts[..] else {
+            panic!("expected two let statements, got {stmts:?}");
+        };
+        assert!(
+            matches!(none, Expr::Func(path, name, _, _) if path.path.is_empty() && name == "None")
+        );
+        let Expr::Call(func, args, _, _) = some else {
+            panic!("expected Some(3) to parse as a call, got {some:?}");
+        };
+        assert!(
+            matches!(func.as_ref(), Expr::Func(path, name, _, _) if path.path.is_empty() && name == "Some")
+        );
+        assert_eq!(args.len(), 1);
+    }
+
+    #[test]
     fn let_enum_pattern() {
         test_parse("func main(): I32 = { let CorResult::Returned(v) = x; v }");
     }
