@@ -28,6 +28,8 @@ pub enum TokenKind {
     Colon,
     #[token("::")]
     DoubleColon,
+    #[token("..")]
+    DoubleDot,
     #[token(".")]
     Dot,
     #[regex("[_a-z][A-Za-z0-9_]*")]
@@ -128,6 +130,7 @@ impl fmt::Display for TokenKind {
             TokenKind::Semicolon => write!(f, ";"),
             TokenKind::Colon => write!(f, ":"),
             TokenKind::DoubleColon => write!(f, "::"),
+            TokenKind::DoubleDot => write!(f, ".."),
             TokenKind::Dot => write!(f, "."),
             TokenKind::Name => write!(f, "<name>"),
             TokenKind::UpperName => write!(f, "<TypeName>"),

@@ -16,8 +16,8 @@ use std::sync::LazyLock;
 
 use crate::{
     ast::{
-        Arith, Cmp, Expr, FileId, Func, IntType, Literal, Logic, Module, Op, Path, Span, Stmt,
-        Struct, Type, TypeKind, constructor_name,
+        Arith, Cmp, Expr, FileId, Func, IntType, Literal, Logic, Module, Op, Path, Pattern, Span,
+        Stmt, Struct, Type, TypeKind, constructor_name,
     },
     parser::token::TokenKind,
 };
@@ -318,8 +318,68 @@ fn module<'a, I: Input<'a, Token = TokenKind, Span = SimpleSpan>>(
                     }
                 });
 
+            let pattern = recursive(|pat| {
+                let var = name(input).map_with(move |n, e| Pattern::Var(n, get_span(e, file_id)));
+                let tuple_body = choice((
+                    just(TokenKind::DoubleDot).to((Vec::new(), true)),
+                    pat.clone()
+                        .then(
+                            just(TokenKind::Comma)
+                                .ignore_then(pat.clone())
+                                .repeated()
+                                .collect::<Vec<_>>(),
+                        )
+                        .then(
+                            just(TokenKind::Comma)
+                                .ignore_then(just(TokenKind::DoubleDot))
+                                .or_not(),
+                        )
+                        .map(|((first, mut rest), dotdot)| {
+                            rest.insert(0, first);
+                            (rest, dotdot.is_some())
+                        }),
+                ));
+                let tuple = tuple_body
+                    .delimited_by(just(TokenKind::LeftParen), just(TokenKind::RightParen))
+                    .map_with(move |(elems, rest), e| {
+                        let span = get_span(e, file_id);
+                        if elems.len() == 1 && !rest {
+                            elems.into_iter().next().unwrap()
+                        } else {
+                            Pattern::Tuple(elems, rest, span)
+                        }
+                    });
+                let struct_args = choice((
+                    just(TokenKind::DoubleDot).to((Vec::new(), true)),
+                    pat.clone()
+                        .then(
+                            just(TokenKind::Comma)
+                                .ignore_then(pat.clone())
+                                .repeated()
+                                .collect::<Vec<_>>(),
+                        )
+                        .then(
+                            just(TokenKind::Comma)
+                                .ignore_then(just(TokenKind::DoubleDot))
+                                .or_not(),
+                        )
+                        .map(|((first, mut rest), dotdot)| {
+                            rest.insert(0, first);
+                            (rest, dotdot.is_some())
+                        }),
+                ))
+                .or_not()
+                .map(|o| o.unwrap_or((Vec::new(), false)))
+                .delimited_by(just(TokenKind::LeftParen), just(TokenKind::RightParen));
+                let strukt = upper_name(input).then(struct_args).map_with(
+                    move |(name, (elems, rest)), e| {
+                        Pattern::Struct(name, elems, rest, get_span(e, file_id))
+                    },
+                );
+                choice((strukt, tuple, var))
+            });
             let let_stmt = just(TokenKind::Let)
-                .ignore_then(name(input))
+                .ignore_then(pattern)
                 .then(just(TokenKind::Colon).ignore_then(typ.clone()).or_not())
                 .then_ignore(just(TokenKind::Equals))
                 .then(expr.clone())

@@ -418,8 +418,15 @@ pub struct AnyMeta {
 }
 
 #[derive(Clone, Debug)]
+pub enum Pattern {
+    Var(String, Span),
+    Tuple(Vec<Pattern>, bool, Span),
+    Struct(String, Vec<Pattern>, bool, Span),
+}
+
+#[derive(Clone, Debug)]
 pub enum Stmt {
-    Let(String, Option<Type>, Expr),
+    Let(Pattern, Option<Type>, Expr),
     Set(Expr, Expr),
     Expr(Expr),
 }

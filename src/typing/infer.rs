@@ -5,6 +5,7 @@ use crate::{
     typing::{
         Error, Uses,
         env::{Global, Local, Scope},
+        pattern::{bind_pattern, check_duplicates},
         sub::Sub,
     },
 };
@@ -295,14 +296,16 @@ pub fn infer_expr(
             let mut inner = scope.clone();
             for stmt in stmts {
                 match stmt {
-                    Stmt::Let(var, annot, expr) => {
+                    Stmt::Let(pat, annot, expr) => {
                         if let Some(typ) = annot {
                             check_expr(expr, typ, global, current, uses, local, &inner)?;
                         } else {
                             infer_expr(expr, global, current, uses, local, &inner)?;
                         }
                         *annot = Some(expr.get_type());
-                        inner.set_var(var.clone(), expr.get_type());
+                        let scrut = expr.get_type();
+                        check_duplicates(pat)?;
+                        bind_pattern(pat, scrut, global, current, uses, local, &mut inner)?;
                     }
                     Stmt::Set(lval, expr) => {
                         infer_expr(lval, global, current, uses, local, &inner)?;
