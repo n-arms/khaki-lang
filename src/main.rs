@@ -143,8 +143,8 @@ fn parse_args(args: &[String]) -> Result<Cli, String> {
     })
 }
 
-const STD_SLICE_SRC: &str = include_str!("../std/src/slice.khaki");
-const STD_MEM_SRC: &str = include_str!("../std/src/mem.khaki");
+const STD_SLICE_SRC: &str = include_str!("../packages/std/src/slice.khaki");
+const STD_MEM_SRC: &str = include_str!("../packages/std/src/mem.khaki");
 
 fn load_std_into(sources: &mut Vec<String>, map: &mut HashMap<Vec<String>, Module>) {
     for (path, text) in [
@@ -354,7 +354,11 @@ fn real_main() -> i32 {
             return 1;
         }
     };
-    let (sources, mut modules, exe_path) = match load_inputs(&cli, &cwd) {
+    run_cli(&cli, &cwd)
+}
+
+fn run_cli(cli: &Cli, cwd: &FsPath) -> i32 {
+    let (sources, mut modules, exe_path) = match load_inputs(cli, cwd) {
         Ok(inputs) => inputs,
         Err(error) => {
             eprintln!("{error}");
@@ -477,6 +481,27 @@ mod tests {
             "--nope".to_string(),
         ];
         assert!(crate::parse_args(&args).is_err());
+    }
+
+    #[test]
+    fn cli_run_temp_main() {
+        let dir = std::env::temp_dir().join(format!("khaki-cli-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let main = dir.join("main.khaki");
+        std::fs::write(
+            &main,
+            "use std::mem::size_of; func main(): U64 = { let x: I32 = 0; size_of(x) }",
+        )
+        .unwrap();
+        let args = vec![
+            "khaki".to_string(),
+            "run".to_string(),
+            main.display().to_string(),
+        ];
+        let cli = crate::parse_args(&args).unwrap();
+        assert_eq!(crate::run_cli(&cli, &dir), 4);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

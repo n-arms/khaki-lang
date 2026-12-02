@@ -230,9 +230,12 @@ mod tests {
 
     #[test]
     fn manifest_round_trip() {
-        let m = parse_manifest("name = \"myapp\"\n[deps]\nstd = \"../std\"\n").unwrap();
+        let m = parse_manifest("name = \"myapp\"\n[deps]\nstd = \"../packages/std\"\n").unwrap();
         assert_eq!(m.name, "myapp");
-        assert_eq!(m.deps, vec![("std".into(), PathBuf::from("../std"))]);
+        assert_eq!(
+            m.deps,
+            vec![("std".into(), PathBuf::from("../packages/std"))]
+        );
     }
 
     #[test]
