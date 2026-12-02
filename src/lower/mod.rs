@@ -4,7 +4,7 @@ use crate::{
     ast::{self, IntType, Path, Span, Type, TypeKind},
     ir,
     lower::builder::FuncBuilder,
-    typing::{env::Global, sub::Sub},
+    typing::{ArmKind, classify_arm, env::Global, sub::Sub},
 };
 
 mod builder;
@@ -643,10 +643,10 @@ fn bind_pattern(
                 && let Ok(en) = global.get_enum(path, enum_or_struct)
             {
                 let en = en.clone();
-                if en.variants.iter().any(|v| v.name == *name) {
+                if let Some(variant_idx) = en.variants.iter().position(|v| v.name == *name) {
                     bind_enum_payload(
                         &en,
-                        name,
+                        variant_idx,
                         elems,
                         &slot,
                         &enum_union_witness(&en, &slot.1.children, fb, env, global, *span),
@@ -686,75 +686,27 @@ fn bind_pattern(
                 bind_pattern(sub_pat, field_slot, fb, env, global);
             }
         }
-        ast::Pattern::Enum(enum_path, variant, elems, _, span) => {
+        ast::Pattern::Enum(_, variant, elems, _, span) => {
             // Irrefutable `let` path: single-habitable checked in typing.
-            // Extract the union payload, then bind subpatterns.
             let TypeKind::Named(path, name) = &slot.1.kind else {
                 unreachable!()
             };
             let en = global.get_enum(path, name).unwrap().clone();
-            let _ = enum_path;
-            let mut sub = Sub::default();
-            for (param, arg) in en.generics.iter().zip(slot.1.children.iter()) {
-                sub.set_generic(param.clone(), arg.clone());
-            }
-            let variant_def = en.variants.iter().find(|v| v.name == *variant).unwrap();
-            let mut payload: Vec<Type> = variant_def.payload.clone();
-            for field in payload.iter_mut() {
-                sub.typ(field);
-            }
-            if payload.is_empty() {
-                return;
-            }
+            let Some(variant_idx) = en.variants.iter().position(|v| v.name == *variant) else {
+                unreachable!()
+            };
             let union = enum_union_witness(&en, &slot.1.children, fb, env, global, *span);
-            if payload.len() == 1 {
-                let field_type = payload.into_iter().next().unwrap();
-                let field_witness = lower_witness(&field_type, fb, env, global);
-                let field_slot = fb.instr(
-                    field_type,
-                    field_witness,
-                    ir::Value::EnumPayload { union },
-                    vec![slot.clone()],
-                    *span,
-                );
-                bind_pattern(&elems[0], field_slot, fb, env, global);
-                return;
-            }
-            let tuple_type = Type {
-                kind: TypeKind::Tuple,
-                span: *span,
-                children: payload.clone(),
-            };
-            let tuple_witness = {
-                let fields: Vec<_> = payload
-                    .iter()
-                    .map(|field| lower_witness(field, fb, env, global))
-                    .collect();
-                struct_witness(fields, fb, *span)
-            };
-            let tuple_slot = fb.instr(
-                tuple_type,
-                tuple_witness,
-                ir::Value::EnumPayload { union },
-                vec![slot.clone()],
+            bind_enum_payload(
+                &en,
+                variant_idx,
+                elems,
+                &slot,
+                &union,
+                fb,
+                env,
+                global,
                 *span,
             );
-            let witnesses: Vec<_> = payload
-                .iter()
-                .map(|field| lower_witness(field, fb, env, global))
-                .collect();
-            for (i, sub_pat) in elems.iter().enumerate() {
-                let field_type = payload[i].clone();
-                let field_witness = lower_witness(&field_type, fb, env, global);
-                let field_slot = fb.instr(
-                    field_type,
-                    field_witness,
-                    ir::Value::FieldGet(i, witnesses.clone()),
-                    vec![tuple_slot.clone()],
-                    *span,
-                );
-                bind_pattern(sub_pat, field_slot, fb, env, global);
-            }
         }
     }
 }
@@ -856,19 +808,7 @@ fn lower_enum_witness(typ: &Type, fb: &mut FuncBuilder, env: &Env, global: &Glob
         unreachable!()
     };
     let en = global.get_enum(path, name).unwrap().clone();
-    let mut sub = Sub::default();
-    for (param, arg) in en.generics.iter().zip(typ.children.iter()) {
-        sub.set_generic(param.clone(), arg.clone());
-    }
-    let mut variant_witnesses = Vec::with_capacity(en.variants.len());
-    for variant in &en.variants {
-        let mut payload = variant.payload.clone();
-        for field in payload.iter_mut() {
-            sub.typ(field);
-        }
-        variant_witnesses.push(payload_witness(&payload, fb, env, global));
-    }
-    let union = union_witness(variant_witnesses, fb, span);
+    let union = enum_union_witness(&en, &typ.children, fb, env, global, span);
     struct_witness(vec![enum_tag_witness(), union], fb, span)
 }
 
@@ -918,7 +858,7 @@ fn enum_ctor_for_call(
     } else {
         let enum_name = path.path.last()?.clone();
         let module_prefix: Vec<String> = path.path[..path.path.len() - 1].to_vec();
-        let (module_path, en) = if module_prefix.is_empty() {
+        let (_, en) = if module_prefix.is_empty() {
             // `Enum::Variant`: enum in result type's module.
             let TypeKind::Named(enum_path, enum_name_) = &result.kind else {
                 return None;
@@ -933,7 +873,6 @@ fn enum_ctor_for_call(
             let en = global.get_enum(&module_path, &enum_name).ok()?.clone();
             (module_path, en)
         };
-        let _ = module_path;
         let index = en.variants.iter().position(|v| v.name == *name)?;
         (en, index)
     };
@@ -985,10 +924,13 @@ fn lower_match(
         vec![result_slot.clone()],
         span,
     );
-    // Variant index for each arm; None = wildcard.
+    // Variant index for each arm; None = wildcard or mistyped (typing rejects those).
     let mut arm_variant: Vec<Option<usize>> = Vec::with_capacity(arms.len());
     for (pat, _) in arms.iter() {
-        arm_variant.push(match_variant_index(pat, &en, global, env, span));
+        arm_variant.push(match classify_arm(pat, &en) {
+            ArmKind::Variant(i) => Some(i),
+            _ => None,
+        });
     }
     let num_variants = en.variants.len();
     let trap_branch = fb.create_block();
@@ -1053,8 +995,9 @@ fn lower_match(
             // Wildcard arm uses its own block (also serves missing variants).
             wildcard_block.unwrap()
         };
-        // If this wildcard block was already lowered (shared), skip second lowering.
-        // Only the first wildcard arm is supported; extras are unreachable.
+        // Invariant: at most one arm lowers into the shared wildcard block.
+        // Tag dispatch sends each missing variant there, so the first
+        // wildcard arm wins and later ones are dead by construction.
         if arm_i != wildcard_idx.unwrap_or(usize::MAX) && arm_variant[arm_i].is_none() {
             continue;
         }
@@ -1078,33 +1021,6 @@ fn lower_match(
     result_slot
 }
 
-fn match_variant_index(
-    pat: &ast::Pattern,
-    en: &crate::ast::Enum,
-    _global: &Global,
-    _env: &Env,
-    _span: Span,
-) -> Option<usize> {
-    match pat {
-        ast::Pattern::Enum(_, variant, _, _, _) => {
-            en.variants.iter().position(|v| v.name == *variant)
-        }
-        ast::Pattern::Struct(name, _, _, _) => {
-            // Bare `Variant(..)` for this enum, else wildcard struct (handled as None?).
-            // If it names one of this enum's variants, track it; otherwise treat as
-            // non-enum (should have failed typing) and trap via None->wildcard? Return None
-            // so it lowers as wildcard only if Var; structs that aren't variants are
-            // unreachable here. Check global struct table to distinguish.
-            if en.variants.iter().any(|v| v.name == *name) {
-                en.variants.iter().position(|v| v.name == *name)
-            } else {
-                None
-            }
-        }
-        ast::Pattern::Var(..) | ast::Pattern::Tuple(..) => None,
-    }
-}
-
 #[allow(clippy::too_many_arguments)]
 fn lower_arm_body(
     pat: &ast::Pattern,
@@ -1119,25 +1035,29 @@ fn lower_arm_body(
     global: &Global,
     span: Span,
 ) {
-    match pat {
-        ast::Pattern::Var(name, _) => {
-            if name != "_" {
+    match classify_arm(pat, en) {
+        ArmKind::Variant(i) => {
+            bind_enum_payload(
+                en,
+                i,
+                variant_elems(pat),
+                scrut_slot,
+                union,
+                fb,
+                env,
+                global,
+                span,
+            );
+        }
+        ArmKind::Wildcard => {
+            if let ast::Pattern::Var(name, _) = pat
+                && name != "_"
+            {
                 env.set_var(name.clone(), scrut_slot.clone());
             }
         }
-        ast::Pattern::Enum(_, variant, elems, _, _) => {
-            bind_enum_payload(en, variant, elems, scrut_slot, union, fb, env, global, span);
-        }
-        ast::Pattern::Struct(name, elems, _, _) => {
-            if en.variants.iter().any(|v| v.name == *name) {
-                bind_enum_payload(en, name, elems, scrut_slot, union, fb, env, global, span);
-            } else {
-                // Non-enum struct pattern in match (typed as struct): field gets.
-                bind_pattern(pat, scrut_slot.clone(), fb, env, global);
-                let _ = global;
-            }
-        }
-        ast::Pattern::Tuple(..) => {
+        ArmKind::Other => {
+            // Typed as a struct or tuple: plain field gets.
             bind_pattern(pat, scrut_slot.clone(), fb, env, global);
         }
     }
@@ -1152,10 +1072,22 @@ fn lower_arm_body(
     fb.end_block(ir::End::Jump(finally_branch, span));
 }
 
+// Payload subpatterns of a variant arm in either spelling. Call only after
+// classify_arm returned Variant, so the catch-all is unreachable.
+fn variant_elems(pat: &ast::Pattern) -> &[ast::Pattern] {
+    match pat {
+        ast::Pattern::Enum(_, _, elems, _, _) | ast::Pattern::Struct(_, elems, _, _) => elems,
+        _ => unreachable!(),
+    }
+}
+
+// Bind an enum variant's payload subpatterns: substitute generics, materialize
+// the union payload as one slot (field type or tuple), then bind each element.
+// Shared by match arms and irrefutable let binding.
 #[allow(clippy::too_many_arguments)]
 fn bind_enum_payload(
     en: &crate::ast::Enum,
-    variant: &str,
+    variant_idx: usize,
     elems: &[ast::Pattern],
     scrut_slot: &ir::Slot,
     union: &ir::Witness,
@@ -1168,8 +1100,7 @@ fn bind_enum_payload(
     for (param, arg) in en.generics.iter().zip(scrut_slot.1.children.iter()) {
         sub.set_generic(param.clone(), arg.clone());
     }
-    let variant_def = en.variants.iter().find(|v| v.name == *variant).unwrap();
-    let mut payload: Vec<Type> = variant_def.payload.clone();
+    let mut payload: Vec<Type> = en.variants[variant_idx].payload.clone();
     for field in payload.iter_mut() {
         sub.typ(field);
     }

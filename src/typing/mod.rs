@@ -13,6 +13,7 @@ use crate::{
 pub mod env;
 mod infer;
 mod pattern;
+pub use pattern::{ArmKind, classify_arm};
 mod sig;
 mod solve;
 pub mod sub;
