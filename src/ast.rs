@@ -330,6 +330,13 @@ impl Type {
         }
     }
 
+    pub fn contains_never(&self) -> bool {
+        if matches!(&self.kind, TypeKind::Primitive(Prim::Never)) {
+            return true;
+        }
+        self.children.iter().any(Type::contains_never)
+    }
+
     pub fn int(typ: IntType, span: Span) -> Self {
         Self {
             kind: TypeKind::Primitive(Prim::Int(typ)),

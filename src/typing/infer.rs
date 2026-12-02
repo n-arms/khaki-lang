@@ -1,3 +1,5 @@
+use std::collections::HashSet;
+
 use crate::{
     ast::{
         AnyMeta, Arith, Cmp, Enum, Expr, IntType, Literal, Op, Path, Prim, Span, Stmt, Type,
@@ -6,7 +8,7 @@ use crate::{
     typing::{
         Error, Uses,
         env::{Global, Local, Scope},
-        pattern::{bind_pattern, check_duplicates, resolve_enum_path, single_habitable_variant},
+        pattern::{bind_pattern, check_duplicates, single_habitable_variant},
         sub::Sub,
     },
 };
@@ -426,23 +428,18 @@ pub fn infer_expr(
             let TypeKind::Named(enum_path, enum_name) = &scrut_type.kind else {
                 return Err(Error::NeedsTypeAnnotation(scrut.as_ref().clone(), *span));
             };
-            let (def_path, en) = match global.get_enum(enum_path, enum_name) {
-                Ok(en) => (enum_path.clone(), en.clone()),
+            let en = match global.get_enum(enum_path, enum_name) {
+                Ok(en) => en.clone(),
                 Err(_) => {
                     return Err(Error::NeedsTypeAnnotation(scrut.as_ref().clone(), *span));
                 }
             };
-            // Map variant -> payload types with scrutinee generics substituted.
-            let mut sub = Sub::default();
-            for (param, arg) in en.generics.iter().zip(scrut_type.children.iter()) {
-                sub.set_generic(param.clone(), arg.clone());
-            }
             let result = local.fresh(*span);
-            let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
+            let mut seen: HashSet<String> = HashSet::new();
             for (pat, body) in arms.iter_mut() {
                 check_duplicates(pat)?;
                 // Duplicate variant arms are an error; non-exhaustive is allowed (trap).
-                if let Some(variant) = match_variant_name(pat, global, current, uses, &en, *span)?
+                if let Some(variant) = match_variant_name(pat, &en)
                     && !seen.insert(variant.clone())
                 {
                     return Err(Error::DuplicateBinding(variant, *span));
@@ -460,7 +457,6 @@ pub fn infer_expr(
                 infer_expr(body, global, current, uses, local, &inner)?;
                 local.unify(result.clone(), body.get_type(), *span)?;
             }
-            let _ = (def_path, sub);
             *typ = Some(result);
             return Ok(());
         }
@@ -488,15 +484,7 @@ fn is_enum_pattern(pat: &crate::ast::Pattern, global: &Global, current: &Path, s
     match pat {
         crate::ast::Pattern::Enum(..) => true,
         crate::ast::Pattern::Struct(name, _, _, _) => {
-            let probe = Path::new(current.path.clone(), span);
-            if let Ok(module) = global.get_module(&probe) {
-                for en in module.enums.values() {
-                    if en.variants.iter().any(|v| v.name == *name) {
-                        return true;
-                    }
-                }
-            }
-            false
+            crate::typing::pattern::lookup_bare_variant(global, current, name, span).is_some()
         }
         _ => false,
     }
@@ -531,32 +519,19 @@ fn enforce_irrefutable(
     }
 }
 
-fn match_variant_name(
-    pat: &crate::ast::Pattern,
-    global: &Global,
-    current: &Path,
-    uses: &Uses,
-    en: &Enum,
-    span: Span,
-) -> Result<Option<String>, Error> {
+// Names the scrutinee enum's variant an arm matches, if any. Cross-enum
+// and struct arms are left for bind_pattern to accept or reject.
+fn match_variant_name(pat: &crate::ast::Pattern, en: &Enum) -> Option<String> {
     match pat {
-        crate::ast::Pattern::Var(..) | crate::ast::Pattern::Tuple(..) => Ok(None),
+        crate::ast::Pattern::Var(..) | crate::ast::Pattern::Tuple(..) => None,
         crate::ast::Pattern::Struct(name, _, _, _) => {
-            // Bare `Variant(..)` in match: must be this enum's variant or wildcard struct?
-            // If it names a variant of this enum, track it; otherwise leave to
-            // bind_pattern for the struct/error path (return None).
             if en.variants.iter().any(|v| v.name == *name) {
-                Ok(Some(name.clone()))
+                Some(name.clone())
             } else {
-                Ok(None)
+                None
             }
         }
-        crate::ast::Pattern::Enum(enum_path, variant, _, _, _) => {
-            let (def_path, resolved) = resolve_enum_path(global, current, uses, enum_path, span)?;
-            let _ = def_path;
-            let _ = resolved;
-            Ok(Some(variant.clone()))
-        }
+        crate::ast::Pattern::Enum(_, variant, _, _, _) => Some(variant.clone()),
     }
 }
 

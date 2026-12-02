@@ -171,19 +171,38 @@ pub fn bind_pattern(
                 sub.typ(&mut field);
                 fields.push(field);
             }
-            if *rest {
-                if elems.len() > fields.len() {
-                    return Err(Error::BadPatternArity(fields.len(), elems.len(), *span));
-                }
-            } else if elems.len() != fields.len() {
-                return Err(Error::BadPatternArity(fields.len(), elems.len(), *span));
-            }
-            for (sub_pat, field) in elems.iter().zip(fields.iter()) {
-                bind_pattern(sub_pat, field.clone(), global, current, uses, local, scope)?;
-            }
-            Ok(())
+            bind_positional_fields(
+                elems, &fields, *rest, *span, global, current, uses, local, scope,
+            )
         }
     }
+}
+
+// Arity-check positional payload fields, then bind each subpattern in order.
+// Shared by struct and enum variant binding.
+#[allow(clippy::too_many_arguments)]
+fn bind_positional_fields(
+    elems: &[Pattern],
+    fields: &[Type],
+    rest: bool,
+    span: Span,
+    global: &Global,
+    current: &Path,
+    uses: &Uses,
+    local: &mut Local,
+    scope: &mut Scope,
+) -> Result<(), Error> {
+    if rest {
+        if elems.len() > fields.len() {
+            return Err(Error::BadPatternArity(fields.len(), elems.len(), span));
+        }
+    } else if elems.len() != fields.len() {
+        return Err(Error::BadPatternArity(fields.len(), elems.len(), span));
+    }
+    for (sub_pat, field) in elems.iter().zip(fields.iter()) {
+        bind_pattern(sub_pat, field.clone(), global, current, uses, local, scope)?;
+    }
+    Ok(())
 }
 
 fn lookup_bare_struct<'g>(
@@ -211,14 +230,6 @@ fn lookup_bare_struct<'g>(
         return Ok((root, strukt));
     }
     Err(Error::UnknownName(name.to_owned(), span))
-}
-
-fn variant_payloads(en: &Enum, variant: &str, span: Span) -> Result<Vec<Type>, Error> {
-    en.variants
-        .iter()
-        .find(|v| v.name == *variant)
-        .map(|v| v.payload.clone())
-        .ok_or_else(|| Error::UnknownName(variant.to_owned(), span))
 }
 
 pub fn resolve_enum_path<'g>(
@@ -267,7 +278,7 @@ pub fn resolve_enum_path<'g>(
     }
 }
 
-fn lookup_bare_variant<'g>(
+pub fn lookup_bare_variant<'g>(
     global: &'g Global,
     current: &Path,
     variant: &str,
@@ -303,7 +314,12 @@ fn bind_enum_variant(
     local: &mut Local,
     scope: &mut Scope,
 ) -> Result<(), Error> {
-    let payloads = variant_payloads(en, variant, span)?;
+    let payload = en
+        .variants
+        .iter()
+        .find(|v| v.name == *variant)
+        .map(|v| v.payload.clone())
+        .ok_or_else(|| Error::UnknownName(variant.to_owned(), span))?;
     let mut resolved = typ;
     local.apply_type(&mut resolved);
     let children = match &resolved.kind {
@@ -332,7 +348,7 @@ fn bind_enum_variant(
     for (param, arg) in en.generics.iter().zip(children.iter()) {
         sub.set_generic(param.clone(), arg.clone());
     }
-    let mut fields: Vec<Type> = payloads
+    let mut fields: Vec<Type> = payload
         .into_iter()
         .map(|mut field| {
             sub.typ(&mut field);
@@ -342,24 +358,9 @@ fn bind_enum_variant(
     for field in fields.iter_mut() {
         local.apply_type(field);
     }
-    if rest {
-        if elems.len() > fields.len() {
-            return Err(Error::BadPatternArity(fields.len(), elems.len(), span));
-        }
-    } else if elems.len() != fields.len() {
-        return Err(Error::BadPatternArity(fields.len(), elems.len(), span));
-    }
-    for (sub_pat, field) in elems.iter().zip(fields.iter()) {
-        bind_pattern(sub_pat, field.clone(), global, current, uses, local, scope)?;
-    }
-    Ok(())
-}
-
-fn contains_never(typ: &Type) -> bool {
-    if matches!(&typ.kind, TypeKind::Primitive(crate::ast::Prim::Never)) {
-        return true;
-    }
-    typ.children.iter().any(contains_never)
+    bind_positional_fields(
+        elems, &fields, rest, span, global, current, uses, local, scope,
+    )
 }
 
 pub fn single_habitable_variant(
@@ -375,39 +376,16 @@ pub fn single_habitable_variant(
     let TypeKind::Named(path, name) = &resolved.kind else {
         return Ok(None);
     };
-    // Resolve the named type to an enum (bare or qualified).
-    let (def_path, en) = if path.path.is_empty() {
-        // Bare enum name: current, uses, root.
-        let probe = Path::new(current.path.clone(), span);
-        if let Ok(en) = global.get_enum(&probe, name) {
-            (probe, en.clone())
-        } else if let Some((module, item)) = uses.get(name)
-            && let Ok(en) = global.get_enum(&Path::new(module.clone(), span), item)
-        {
-            (Path::new(module.clone(), span), en.clone())
-        } else {
-            let root = Path::new(vec![], span);
-            match global.get_enum(&root, name) {
-                Ok(en) => (root, en.clone()),
-                Err(_) => return Ok(None),
-            }
-        }
-    } else if path.path.len() == 1 && path.path[0] == *name {
-        // Self-path from failed resolution? Treat as bare.
-        let probe = Path::new(current.path.clone(), span);
-        match global.get_enum(&probe, name) {
-            Ok(en) => (probe, en.clone()),
-            Err(_) => return Ok(None),
-        }
-    } else {
-        // `Enum` alone as a path (e.g. from `E` where E is enum): the Named
-        // path is the module, name is the enum.
-        match global.get_enum(path, name) {
-            Ok(en) => (path.clone(), en.clone()),
-            Err(_) => return Ok(None),
-        }
+    // The type's module path plus its name reads as an enum path, so bare
+    // and qualified types share one resolution ladder.
+    let mut enum_path = path.path.clone();
+    enum_path.push(name.clone());
+    let Ok((def_path, en)) =
+        resolve_enum_path(global, current, uses, &Path::new(enum_path, span), span)
+    else {
+        return Ok(None);
     };
-    let _ = &def_path;
+    let en = en.clone();
     let mut sub = Sub::default();
     for (param, arg) in en.generics.iter().zip(resolved.children.iter()) {
         sub.set_generic(param.clone(), arg.clone());
@@ -419,7 +397,7 @@ pub fn single_habitable_variant(
             sub.typ(payload);
             local.apply_type(payload);
         }
-        if payloads.iter().all(|payload| !contains_never(payload)) {
+        if payloads.iter().all(|payload| !payload.contains_never()) {
             habitable.push(variant.name.clone());
         }
     }
